@@ -1,0 +1,41 @@
+{
+  "dataset_name": "aberystwyth_20pots",
+  "seed": 42,
+  "ratios": [
+    0.6,
+    0.2,
+    0.2
+  ],
+  "dev": [
+    "psi_tray01_pot_01",
+    "psi_tray01_pot_03",
+    "psi_tray01_pot_04",
+    "psi_tray01_pot_06",
+    "psi_tray01_pot_07",
+    "psi_tray01_pot_08",
+    "psi_tray01_pot_13",
+    "psi_tray01_pot_15",
+    "psi_tray01_pot_16",
+    "psi_tray01_pot_17",
+    "psi_tray01_pot_19",
+    "psi_tray01_pot_20"
+  ],
+  "val": [
+    "psi_tray01_pot_05",
+    "psi_tray01_pot_10",
+    "psi_tray01_pot_14",
+    "psi_tray01_pot_18"
+  ],
+  "test": [
+    "psi_tray01_pot_02",
+    "psi_tray01_pot_09",
+    "psi_tray01_pot_11",
+    "psi_tray01_pot_12"
+  ],
+  "counts": {
+    "total": 20,
+    "dev": 12,
+    "val": 4,
+    "test": 4
+  }
+}

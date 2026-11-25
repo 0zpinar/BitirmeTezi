@@ -1,0 +1,26 @@
+{
+  "dataset_name": "komatsuna_5plants",
+  "seed": 42,
+  "ratios": [
+    0.6,
+    0.2,
+    0.2
+  ],
+  "dev": [
+    "komatsuna_p03",
+    "komatsuna_p04",
+    "komatsuna_p05"
+  ],
+  "val": [
+    "komatsuna_p02"
+  ],
+  "test": [
+    "komatsuna_p01"
+  ],
+  "counts": {
+    "total": 5,
+    "dev": 3,
+    "val": 1,
+    "test": 1
+  }
+}

@@ -1,0 +1,47 @@
+{
+  "dataset_name": "oppd_unl_sideview",
+  "seed": 42,
+  "ratios": [
+    0.6,
+    0.2,
+    0.2
+  ],
+  "dev": [
+    "unl_maize_03_side0",
+    "unl_maize_03_side90",
+    "unl_maize_04_side0",
+    "unl_maize_04_side90",
+    "unl_maize_05_side0",
+    "unl_maize_05_side90",
+    "unl_maize_07_side0",
+    "unl_maize_07_side90",
+    "unl_maize_08_side0",
+    "unl_maize_08_side90",
+    "unl_maize_09_side0",
+    "unl_maize_09_side90",
+    "unl_maize_10_side0",
+    "unl_maize_10_side90",
+    "unl_maize_12_side0",
+    "unl_maize_12_side90"
+  ],
+  "val": [
+    "unl_maize_02_side0",
+    "unl_maize_02_side90",
+    "unl_maize_11_side0",
+    "unl_maize_11_side90"
+  ],
+  "test": [
+    "unl_maize_01_side0",
+    "unl_maize_01_side90",
+    "unl_maize_06_side0",
+    "unl_maize_06_side90",
+    "unl_maize_13_side0",
+    "unl_maize_13_side90"
+  ],
+  "counts": {
+    "total": 26,
+    "dev": 16,
+    "val": 4,
+    "test": 6
+  }
+}

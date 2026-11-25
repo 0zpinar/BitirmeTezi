@@ -1,0 +1,848 @@
+"""Benchmark Veri Seti Kayıt Defteri, İndirme, Yerel Doğrulama ve Standart Şemaya Dönüştürme Aracı (M01).
+
+Sorumlu: Ahmed Taha Özpınar
+Kullanım Örnekleri:
+    # Veri seti kayıt defterini listele:
+    .venv\\Scripts\\python.exe scripts/prepare_datasets.py --list
+
+    # OneDrive'ı şişirmeden hafif örnek standart şema + 4 veri grubu için %60/%20/%20 split üret:
+    .venv\\Scripts\\python.exe scripts/prepare_datasets.py --generate-sample --out-dir data
+
+    # Gerçek veri setini OneDrive dışı klasöre indir ve standart şemaya dönüştür:
+    .venv\\Scripts\\python.exe scripts/prepare_datasets.py --download komatsuna --raw-dir C:/Datasets/raw
+    .venv\\Scripts\\python.exe scripts/prepare_datasets.py --convert komatsuna --input-dir C:/Datasets/raw/komatsuna --out-dir C:/Datasets/processed
+
+    # Standart şemaya dönüştürülmüş dizinlerin zaman aralığı, etiket ve UNL-CPPD yan görünüm bütünlüğünü doğrula:
+    .venv\\Scripts\\python.exe scripts/prepare_datasets.py --verify data/processed/sample_aberystwyth --expected-dt 0.25
+"""
+
+from __future__ import annotations
+
+import argparse
+from dataclasses import dataclass
+from datetime import datetime
+import json
+from pathlib import Path
+import re
+import sys
+import urllib.request
+import zipfile
+
+import cv2
+import numpy as np
+
+# src/ dizinini modül yoluna ekle
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(PROJECT_ROOT / "src"))
+
+from common.contracts import Modality  # noqa: E402
+from common.errors import CorruptInputError  # noqa: E402
+from m01.schema import (  # noqa: E402
+    PlantSequenceLoader,
+    parse_timestamp_to_hours,
+    safe_imread,
+    write_standard_plant_sequence,
+)
+from m01.splitter import create_plant_id_split, save_split_manifest  # noqa: E402
+from m01.tray_cropper import TrayGridSpec, crop_tray_to_pots  # noqa: E402
+
+
+@dataclass(frozen=True, slots=True)
+class BenchmarkDatasetSpec:
+    """Rapor Bölüm 2.1'de tanımlanan açık erişimli benchmark veri setleri."""
+
+    key: str
+    title: str
+    doi_or_portal: str
+    direct_archive_url: str | None
+    approx_size_gb: float
+    sampling_period_hours: float
+    modality: Modality
+    notes: str
+
+
+DATASET_REGISTRY: dict[str, BenchmarkDatasetSpec] = {
+    "aberystwyth": BenchmarkDatasetSpec(
+        key="aberystwyth",
+        title="Aberystwyth Leaf Evaluation Dataset (Aberystwyth Univ., UK)",
+        doi_or_portal="https://doi.org/10.5281/zenodo.168158",
+        direct_archive_url="https://zenodo.org/api/records/168158/files-archive",
+        approx_size_gb=3.6,
+        sampling_period_hours=0.25,
+        modality="RGB",
+        notes="20 saksı/tepsi 2592x1944 PNG; M01'de ~380x380 px ROI kırpılır, gece boşlukları korunur ve ECC ile hizalanır.",
+    ),
+    "komatsuna": BenchmarkDatasetSpec(
+        key="komatsuna",
+        title="KOMATSUNA RGB-D Dataset (Kyushu Univ. LIMU Lab)",
+        doi_or_portal="https://limu.ait.kyushu-u.ac.jp/~agri/komatsuna/",
+        direct_archive_url="https://limu.ait.kyushu-u.ac.jp/~agri/komatsuna/rgbd_plant.zip",
+        approx_size_gb=1.5,
+        sampling_period_hours=4.0,
+        modality="RGB-D",
+        notes="5 bitki x 60 zaman adımı (4 sa aralık), 640x480 RGB + 16-bit Depth (mm) + renkli GT maske.",
+    ),
+    "oppd_unl": BenchmarkDatasetSpec(
+        key="oppd_unl",
+        title="OPPD Kuraklık Time-Lapse & UNL-CPPD Dataset B (Yan Görünüm)",
+        doi_or_portal="https://doi.org/10.3390/rs12081246 | https://plantvision.unl.edu/dataset",
+        direct_archive_url="https://zenodo.org/api/records/5112065/files-archive",
+        approx_size_gb=2.4,
+        sampling_period_hours=24.0,
+        modality="RGB",
+        notes="OPPD doğrudan Zenodo arşivi; UNL-CPPD (.edu.tr/yansı arşivi) için --convert oppd_unl ve --verify ile 0°/90° yan görünüm yerel doğrulaması.",
+    ),
+    "chronoroot_cvppp": BenchmarkDatasetSpec(
+        key="chronoroot_cvppp",
+        title="ChronoRoot 2.0 & CVPPP LSC Benchmark",
+        doi_or_portal="https://doi.org/10.5524/102804 | https://huggingface.co/datasets/ngaggion/ChronoRoot2",
+        direct_archive_url="https://huggingface.co/datasets/ngaggion/ChronoRoot2/resolve/main/README.md",
+        approx_size_gb=1.8,
+        sampling_period_hours=0.25,
+        modality="NIR",
+        notes="HuggingFace/GigaDB üzerinden indirilen 15 dk NIR sirkadiyen büyüme videoları ve CVPPP A1-A4 rozet maskeleri.",
+    ),
+}
+
+
+def download_archive(url: str, dest_path: Path) -> Path:
+    """İlerleme göstergeli ve içerik-tipi (HTML vs ZIP) doğrulamalı HTTP/HTTPS arşiv indirici."""
+    dest_path = Path(dest_path)
+    dest_path.parent.mkdir(parents=True, exist_ok=True)
+    print(f"[İNDİRİLİYOR] {url} -> {dest_path}")
+
+    req = urllib.request.Request(url, headers={"User-Agent": "plant-kinematics-4d/0.1"})
+    with urllib.request.urlopen(req, timeout=60) as resp:
+        content_type = resp.headers.get("Content-Type", "").lower()
+        if "text/html" in content_type:
+            raise CorruptInputError(
+                f"Hedef URL doğrudan bir ZIP arşivi yerine HTML sayfası döndürdü ({content_type}): {url}. "
+                "Lütfen veri setini ilgili akademik portal/HuggingFace CLI üzerinden raw-dir dizinine indirin."
+            )
+        total = int(resp.headers.get("Content-Length", "0") or 0)
+        downloaded = 0
+        chunk_size = 1024 * 256
+        step_counter = 0
+        with dest_path.open("wb") as out_f:
+            while True:
+                chunk = resp.read(chunk_size)
+                if not chunk:
+                    break
+                out_f.write(chunk)
+                downloaded += len(chunk)
+                step_counter += 1
+                if total > 0 and step_counter % 20 == 0:
+                    pct = min(100.0, downloaded * 100.0 / total)
+                    print(f"  %{pct:5.1f} tamamlandı...", flush=True)
+
+    return dest_path
+
+
+def _extract_elapsed_hours_from_stems(
+    stems: list[str],
+    fallback_step_hours: float,
+) -> tuple[list[float], list[str]]:
+    """Dosya adlarında zaman damgası varsa gerçek saat farklarını (gece boşlukları dahil) çıkarır."""
+    parsed_hours: list[float] = []
+    iso_labels: list[str] = []
+    ref_dt: datetime | None = None
+    all_parsed = True
+
+    for stem in stems:
+        try:
+            hrs, ref_dt = parse_timestamp_to_hours(stem, ref_dt)
+            parsed_hours.append(hrs)
+            iso_labels.append(stem)
+        except CorruptInputError:
+            all_parsed = False
+            break
+
+    if all_parsed and parsed_hours:
+        # İlk kareyi t=0.0 referansına sabitle
+        t0 = parsed_hours[0]
+        return [round(h - t0, 6) for h in parsed_hours], iso_labels
+
+    return [round(idx * fallback_step_hours, 6) for idx in range(len(stems))], list(stems)
+
+
+def convert_aberystwyth_trays(
+    raw_tray_dir: Path,
+    output_dataset_dir: Path,
+    tray_prefix: str = "psi_tray01",
+    grid: TrayGridSpec | None = None,
+    splits_dir: Path | None = None,
+) -> list[str]:
+    """Aberystwyth ham tepsi PNG klasörünü 20 ayrı saksı (plant_id) dizinine dönüştürür.
+
+    Dosya adlarındaki gerçek çekim zamanlarını ayrıştırarak gece fotoperiyodu boşluklarını korur.
+    Opsiyonel GT yaprak maskeleri ('mask'/'gt' alt klasörü veya '*_mask.png') varsa eşleştirir.
+    """
+    all_pngs = sorted(Path(raw_tray_dir).glob("*.png"))
+    png_files = [p for p in all_pngs if not p.stem.lower().endswith(("_mask", "_gt", "_label"))]
+    if not png_files:
+        raise FileNotFoundError(f"Tepsi PNG dosyası bulunamadı: {raw_tray_dir}")
+
+    # Zaman damgalarını dosya adından çöz ve kronolojik sırala
+    stems = [p.stem for p in png_files]
+    raw_hours, iso_list = _extract_elapsed_hours_from_stems(stems, fallback_step_hours=0.25)
+    order = np.argsort(raw_hours)
+    png_files = [png_files[int(i)] for i in order]
+    elapsed_hours = [raw_hours[int(i)] for i in order]
+    iso_list = [iso_list[int(i)] for i in order]
+
+    pot_buffers: dict[str, list[np.ndarray]] = {}
+    pot_masks: dict[str, list[np.ndarray | None]] = {}
+
+    for p in png_files:
+        bgr = safe_imread(p, cv2.IMREAD_COLOR)
+        rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+        crops = crop_tray_to_pots(rgb, grid=grid, tray_prefix=tray_prefix)
+
+        mask_candidates = [
+            p.with_name(f"{p.stem}_mask.png"),
+            p.with_name(f"{p.stem}_gt.png"),
+            Path(raw_tray_dir) / "masks" / p.name,
+        ]
+        mask_path = next((mc for mc in mask_candidates if mc.exists()), None)
+        mask_crops: dict[str, np.ndarray] | None = None
+        if mask_path is not None:
+            m_gray = safe_imread(mask_path, cv2.IMREAD_GRAYSCALE)
+            mask_crops = crop_tray_to_pots(m_gray, grid=grid, tray_prefix=tray_prefix)
+
+        for pid, crop in crops.items():
+            pot_buffers.setdefault(pid, []).append(cv2.cvtColor(crop, cv2.COLOR_RGB2BGR))
+            if mask_crops is not None:
+                pot_masks.setdefault(pid, []).append(((mask_crops[pid] > 0).astype(np.uint8) * 255))
+            else:
+                pot_masks.setdefault(pid, []).append(None)
+
+    for pid, frames in pot_buffers.items():
+        m_list = pot_masks.get(pid)
+        has_any_mask = bool(m_list and any(m is not None for m in m_list))
+        write_standard_plant_sequence(
+            plant_dir=Path(output_dataset_dir) / pid,
+            rgb_frames=frames,
+            elapsed_hours=elapsed_hours,
+            timestamps_iso=iso_list,
+            mask_frames=m_list if has_any_mask else None,
+            condition="control",
+        )
+
+    plant_ids = sorted(pot_buffers.keys())
+    if splits_dir is not None and len(plant_ids) >= 3:
+        manifest = create_plant_id_split(plant_ids, dataset_name="aberystwyth", seed=42)
+        save_split_manifest(manifest, Path(splits_dir) / "aberystwyth_split.json")
+    return plant_ids
+
+
+def convert_komatsuna_rgbd(
+    raw_dir: Path,
+    output_dataset_dir: Path,
+    splits_dir: Path | None = None,
+) -> list[str]:
+    """KOMATSUNA RGB + 16-bit Depth + GT maske dosyalarını standart şemaya dönüştürür."""
+    rgb_files = sorted(Path(raw_dir).rglob("rgb_*.png"))
+    if not rgb_files:
+        raise FileNotFoundError(f"KOMATSUNA rgb_*.png dosyaları bulunamadı: {raw_dir}")
+
+    plant_pattern = re.compile(r"plant[_-]?(\d+)", re.IGNORECASE)
+    grouped: dict[str, list[Path]] = {}
+    for p in rgb_files:
+        m = plant_pattern.search(str(p))
+        pid = f"komatsuna_p{int(m.group(1)):02d}" if m else "komatsuna_p01"
+        grouped.setdefault(pid, []).append(p)
+
+    for pid, files in grouped.items():
+        files_sorted = sorted(files)
+        stems = [rf.stem for rf in files_sorted]
+        hours, iso_list = _extract_elapsed_hours_from_stems(stems, fallback_step_hours=4.0)
+
+        rgbs: list[np.ndarray] = []
+        depths: list[np.ndarray | None] = []
+        masks: list[np.ndarray | None] = []
+        for rf in files_sorted:
+            rgbs.append(safe_imread(rf, cv2.IMREAD_COLOR))
+            df = rf.with_name(rf.name.replace("rgb_", "depth_"))
+            mf = rf.with_name(rf.name.replace("rgb_", "label_"))
+            if not mf.exists():
+                mf = rf.with_name(rf.name.replace("rgb_", "mask_"))
+            depths.append(safe_imread(df, cv2.IMREAD_UNCHANGED) if df.exists() else None)
+            if mf.exists():
+                m_img = safe_imread(mf, cv2.IMREAD_GRAYSCALE)
+                masks.append(((m_img > 0).astype(np.uint8) * 255))
+            else:
+                masks.append(None)
+
+        write_standard_plant_sequence(
+            plant_dir=Path(output_dataset_dir) / pid,
+            rgb_frames=rgbs,
+            elapsed_hours=hours,
+            timestamps_iso=iso_list,
+            depth_frames=depths,
+            mask_frames=masks,
+            condition="control",
+        )
+
+    plant_ids = sorted(grouped.keys())
+    if splits_dir is not None and len(plant_ids) >= 3:
+        manifest = create_plant_id_split(plant_ids, dataset_name="komatsuna", seed=42)
+        save_split_manifest(manifest, Path(splits_dir) / "komatsuna_split.json")
+    return plant_ids
+
+
+def convert_oppd_unl_drought(
+    raw_dir: Path,
+    output_dataset_dir: Path,
+    default_period_hours: float = 24.0,
+    splits_dir: Path | None = None,
+) -> list[str]:
+    """OPPD Kuraklık Serileri ve UNL-CPPD Dataset B (0°/90° yan görünüm) verilerini şemaya aktarır.
+
+    Beklenen giriş düzeni:
+        raw_dir/{plant_or_track_dir}/  (ör. plant_01_drought, maize_03_side0, maize_03_side90)
+            *.png veya *.jpg görüntüleri (+ opsiyonel *_mask.png / masks/ alt klasörü)
+    Fiziksel bitki kimliği (ör. 'maize_03') korunarak 0° ve 90° yan görünümlerin farklı
+    split kümelerine sızması engellenir.
+    """
+    raw_dir = Path(raw_dir)
+    if not raw_dir.exists():
+        raise FileNotFoundError(f"OPPD / UNL-CPPD dizini bulunamadı: {raw_dir}")
+
+    candidate_dirs = sorted([d for d in raw_dir.rglob("*") if d.is_dir()])
+    if not candidate_dirs:
+        candidate_dirs = [raw_dir]
+
+    converted_ids: list[str] = []
+    strata: dict[str, str] = {}
+    side_view_re = re.compile(r"[_-]?(side[_-]?(?:0|90)|view[_-]?(?:0|90)|0deg|90deg)$", re.IGNORECASE)
+
+    for folder in candidate_dirs:
+        if folder.name.lower() in {"masks", "labels", "gt", "depth"}:
+            continue
+        imgs = sorted(
+            [
+                p
+                for p in list(folder.glob("*.png")) + list(folder.glob("*.jpg"))
+                if not p.stem.lower().endswith(("_mask", "_gt", "_label", "_component"))
+            ]
+        )
+        if len(imgs) < 2:
+            continue
+
+        stems = [p.stem for p in imgs]
+        hours, iso_list = _extract_elapsed_hours_from_stems(stems, fallback_step_hours=default_period_hours)
+        order = np.argsort(hours)
+        imgs = [imgs[int(i)] for i in order]
+        hours = [hours[int(i)] for i in order]
+        iso_list = [iso_list[int(i)] for i in order]
+
+        folder_key = folder.name
+        lower_path = str(folder).lower()
+        condition = (
+            "drought"
+            if any(tok in lower_path for tok in ("drought", "stress", "dry", "water_deficit", "kurak"))
+            else "control"
+        )
+
+        rgbs: list[np.ndarray] = []
+        masks: list[np.ndarray | None] = []
+        for p in imgs:
+            rgbs.append(safe_imread(p, cv2.IMREAD_COLOR))
+            m_candidates = [
+                p.with_name(f"{p.stem}_mask.png"),
+                p.with_name(f"{p.stem}_component.png"),
+                p.with_name(f"{p.stem}_gt.png"),
+                folder / "masks" / f"{p.stem}.png",
+            ]
+            mp = next((mc for mc in m_candidates if mc.exists()), None)
+            if mp is not None:
+                m_gray = safe_imread(mp, cv2.IMREAD_GRAYSCALE)
+                masks.append(((m_gray > 0).astype(np.uint8) * 255))
+            else:
+                masks.append(None)
+
+        has_masks = any(m is not None for m in masks)
+        write_standard_plant_sequence(
+            plant_dir=Path(output_dataset_dir) / folder_key,
+            rgb_frames=rgbs,
+            elapsed_hours=hours,
+            timestamps_iso=iso_list,
+            mask_frames=masks if has_masks else None,
+            condition=condition,
+        )
+        converted_ids.append(folder_key)
+        base_plant_id = side_view_re.sub("", folder_key)
+        strata[base_plant_id] = condition
+
+    if not converted_ids:
+        raise FileNotFoundError(f"Dönüştürülecek en az 2 kareli OPPD/UNL-CPPD bitki klasörü bulunamadı: {raw_dir}")
+
+    # UNL-CPPD gibi çift görünümlü (0° ve 90°) serilerde aynı fiziksel mısır bitkisi aynı split'te kalmalıdır
+    if splits_dir is not None:
+        base_to_seq_ids: dict[str, list[str]] = {}
+        for seq_id in sorted(converted_ids):
+            base_id = side_view_re.sub("", seq_id)
+            base_to_seq_ids.setdefault(base_id, []).append(seq_id)
+
+        unique_bases = sorted(base_to_seq_ids.keys())
+        if len(unique_bases) >= 3:
+            base_manifest = create_plant_id_split(
+                unique_bases,
+                dataset_name="oppd_unl",
+                seed=42,
+                strata=strata,
+            )
+            expanded_dev = sorted([s for b in base_manifest.dev for s in base_to_seq_ids[b]])
+            expanded_val = sorted([s for b in base_manifest.val for s in base_to_seq_ids[b]])
+            expanded_test = sorted([s for b in base_manifest.test for s in base_to_seq_ids[b]])
+            expanded = type(base_manifest)(
+                dataset_name="oppd_unl",
+                seed=42,
+                ratios=base_manifest.ratios,
+                dev=expanded_dev,
+                val=expanded_val,
+                test=expanded_test,
+            )
+            save_split_manifest(expanded, Path(splits_dir) / "oppd_unl_split.json")
+
+    return sorted(converted_ids)
+
+
+def convert_chronoroot_cvppp(
+    raw_dir: Path,
+    output_dataset_dir: Path,
+    default_period_hours: float = 0.25,
+    splits_dir: Path | None = None,
+) -> list[str]:
+    """ChronoRoot 2.0 (15 dk NIR + GT maske) ve CVPPP A1-A4 rozet dizilerini standart şemaya aktarır."""
+    raw_dir = Path(raw_dir)
+    if not raw_dir.exists():
+        raise FileNotFoundError(f"ChronoRoot / CVPPP dizini bulunamadı: {raw_dir}")
+
+    candidate_dirs = sorted([d for d in raw_dir.rglob("*") if d.is_dir()])
+    if not candidate_dirs:
+        candidate_dirs = [raw_dir]
+
+    converted_ids: list[str] = []
+    for folder in candidate_dirs:
+        if folder.name.lower() in {"masks", "Seg", "seg", "gt", "labels"}:
+            continue
+        # CVPPP '*_rgb.png' + '*_fg.png'/'*_label.png' veya ChronoRoot sıralı PNG kareleri
+        all_pngs = sorted(folder.glob("*.png"))
+        rgb_or_nir = [
+            p
+            for p in all_pngs
+            if not p.stem.lower().endswith(("_fg", "_label", "_mask", "_gt", "_centers"))
+        ]
+        if len(rgb_or_nir) < 2:
+            continue
+
+        clean_stems = [re.sub(r"_rgb$", "", p.stem, flags=re.IGNORECASE) for p in rgb_or_nir]
+        hours, iso_list = _extract_elapsed_hours_from_stems(clean_stems, fallback_step_hours=default_period_hours)
+
+        frames: list[np.ndarray] = []
+        masks: list[np.ndarray | None] = []
+        for p, c_stem in zip(rgb_or_nir, clean_stems):
+            img = safe_imread(p, cv2.IMREAD_UNCHANGED)
+            if img.ndim == 2:
+                # Standart şema PNG yazımı için tek kanallı veya 3 kanallı saklanabilir;
+                # NIR yükleyicisi IMREAD_GRAYSCALE ile okuduğu için kayıpsızdır.
+                frames.append(img)
+            elif img.ndim == 3 and img.shape[2] == 4:
+                frames.append(cv2.cvtColor(img, cv2.COLOR_BGRA2BGR))
+            else:
+                frames.append(img)
+
+            m_candidates = [
+                folder / f"{c_stem}_fg.png",
+                folder / f"{c_stem}_label.png",
+                folder / f"{c_stem}_mask.png",
+                folder / "masks" / p.name,
+            ]
+            mp = next((mc for mc in m_candidates if mc.exists()), None)
+            if mp is not None:
+                m_gray = safe_imread(mp, cv2.IMREAD_GRAYSCALE)
+                masks.append(((m_gray > 0).astype(np.uint8) * 255))
+            else:
+                masks.append(None)
+
+        has_masks = any(m is not None for m in masks)
+        seq_id = folder.name
+        write_standard_plant_sequence(
+            plant_dir=Path(output_dataset_dir) / seq_id,
+            rgb_frames=frames,
+            elapsed_hours=hours,
+            timestamps_iso=iso_list,
+            mask_frames=masks if has_masks else None,
+            condition="control",
+        )
+        converted_ids.append(seq_id)
+
+    if not converted_ids:
+        raise FileNotFoundError(f"Dönüştürülecek ChronoRoot/CVPPP dizisi bulunamadı: {raw_dir}")
+
+    if splits_dir is not None and len(converted_ids) >= 3:
+        manifest = create_plant_id_split(converted_ids, dataset_name="chronoroot_cvppp", seed=42)
+        save_split_manifest(manifest, Path(splits_dir) / "chronoroot_cvppp_split.json")
+    return sorted(converted_ids)
+
+
+def verify_dataset_directory(
+    processed_dataset_dir: Path,
+    expected_period_hours: float = 0.25,
+    modality: Modality = "RGB",
+) -> dict:
+    """Standart şema dizinindeki bitki serilerinin zaman aralığı, etiket ve UNL-CPPD bütünlüğünü doğrular.
+
+    Rapor Bölüm 8.2 (1-2. Hafta): Kuraklık serisi zaman aralığı/etiket doğrulaması ve UNL-CPPD yerel doğrulaması.
+    """
+    processed_dataset_dir = Path(processed_dataset_dir)
+    if not processed_dataset_dir.exists():
+        raise FileNotFoundError(f"Doğrulanacak veri dizini bulunamadı: {processed_dataset_dir}")
+
+    plant_dirs = sorted([d for d in processed_dataset_dir.iterdir() if d.is_dir() and (d / "timestamps.csv").exists()])
+    if not plant_dirs:
+        raise CorruptInputError(f"Standart şemaya uygun ('timestamps.csv' içeren) alt klasör bulunamadı: {processed_dataset_dir}")
+
+    plant_summaries: list[dict] = []
+    conditions_seen: set[str] = set()
+    side_views_detected: dict[str, list[str]] = {}
+    total_night_or_gap_jumps = 0
+
+    for pdir in plant_dirs:
+        loader = PlantSequenceLoader(
+            pdir,
+            dataset_name=processed_dataset_dir.name,
+            expected_period_hours=expected_period_hours,
+            modality=modality,
+        )
+        times = [r.elapsed_hours for r in loader.records]
+        dts = np.diff(times) if len(times) >= 2 else np.array([], dtype=np.float64)
+        gap_count = int(np.sum(dts > 2.0 * expected_period_hours + 1e-6))
+        total_night_or_gap_jumps += gap_count
+
+        conds = {r.condition for r in loader.records}
+        conditions_seen.update(conds)
+        img0, dep0, msk0 = loader._read_single(loader.records[0])
+
+        # UNL-CPPD 0° ve 90° yan görünüm eşleşmesi kontrolü
+        m_side = re.match(r"^(?P<base>.+?)[_-](?P<view>side0|side90|0deg|90deg)$", pdir.name, re.IGNORECASE)
+        if m_side:
+            side_views_detected.setdefault(m_side.group("base"), []).append(m_side.group("view").lower())
+
+        plant_summaries.append(
+            {
+                "plant_id": pdir.name,
+                "num_frames": len(loader.records),
+                "resolution_hw": [int(img0.shape[0]), int(img0.shape[1])],
+                "has_depth": dep0 is not None,
+                "has_gt_mask": msk0 is not None,
+                "conditions": sorted(conds),
+                "median_dt_hours": round(float(np.median(dts)), 4) if dts.size > 0 else 0.0,
+                "gap_jumps_gt_2x_period": gap_count,
+            }
+        )
+
+    paired_side_views = {k: sorted(v) for k, v in side_views_detected.items() if len(v) >= 2}
+    report = {
+        "dataset_dir": str(processed_dataset_dir),
+        "num_sequences": len(plant_summaries),
+        "expected_period_hours": expected_period_hours,
+        "modality": modality,
+        "conditions_present": sorted(conditions_seen),
+        "has_drought_and_control_labels": ("drought" in conditions_seen and "control" in conditions_seen),
+        "unl_cppd_paired_side_views_count": len(paired_side_views),
+        "total_gap_or_night_jumps": total_night_or_gap_jumps,
+        "sequences": plant_summaries,
+    }
+    return report
+
+
+def _render_synthetic_rosette_bgr(
+    size: int = 256,
+    scale: float = 1.0,
+    seed: int = 7,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Hafif yerel doğrulama için gerçekçi toprak dokusu + damarlı rozet + sentetik derinlik üretir."""
+    rng = np.random.default_rng(seed)
+    soil = np.zeros((size, size, 3), dtype=np.uint8)
+    noise = rng.normal(0.0, 9.0, size=(size, size))
+    soil[..., 0] = np.clip(48 + noise, 20, 95).astype(np.uint8)   # B
+    soil[..., 1] = np.clip(62 + noise, 25, 110).astype(np.uint8)  # G
+    soil[..., 2] = np.clip(82 + noise, 35, 135).astype(np.uint8)  # R
+    soil = cv2.GaussianBlur(soil, (3, 3), 0.7)
+
+    mask = np.zeros((size, size), dtype=np.uint8)
+    depth_mm = np.full((size, size), 520, dtype=np.uint16)
+    cx, cy = size // 2, size // 2
+
+    angles_deg = [0, 52, 108, 165, 222, 285]
+    for k, ang in enumerate(angles_deg):
+        rad = np.deg2rad(ang)
+        dist = int(round(36 * scale * (0.9 + 0.05 * (k % 3))))
+        lx = int(round(cx + dist * np.cos(rad)))
+        ly = int(round(cy + dist * np.sin(rad)))
+        axes = (max(8, int(round(28 * scale))), max(6, int(round(17 * scale))))
+
+        leaf_layer = np.zeros((size, size), dtype=np.uint8)
+        cv2.ellipse(leaf_layer, (lx, ly), axes, ang, 0, 360, 255, -1)
+        mask = np.maximum(mask, leaf_layer)
+
+        yy, xx = np.nonzero(leaf_layer > 0)
+        vein_wave = 14.0 * np.sin(0.35 * xx + 0.25 * yy + k)
+        soil[yy, xx, 0] = np.clip(38 + 0.3 * vein_wave, 15, 85).astype(np.uint8)
+        soil[yy, xx, 1] = np.clip(148 + vein_wave, 95, 215).astype(np.uint8)
+        soil[yy, xx, 2] = np.clip(56 + 0.4 * vein_wave, 25, 105).astype(np.uint8)
+        depth_mm[yy, xx] = np.uint16(475 - 2 * (k % 3))
+        cv2.line(soil, (cx, cy), (lx, ly), (55, 175, 78), 2, lineType=cv2.LINE_AA)
+
+    return soil, (mask > 0).astype(np.uint8) * 255, depth_mm
+
+
+def _render_side_view_maize_bgr(
+    size: int = 192,
+    droop_px: int = 0,
+    view_deg: int = 0,
+    seed: int = 11,
+) -> tuple[np.ndarray, np.ndarray]:
+    """UNL-CPPD Dataset B (0° ve 90° yan görünüm mısır sarkma doğrulaması) için hafif örnek kare üretir."""
+    rng = np.random.default_rng(seed + view_deg)
+    bg = np.full((size, size, 3), 218, dtype=np.uint8)  # Laboratuvar kabini açık gri arka plan
+    noise = rng.normal(0.0, 3.0, size=(size, size, 3))
+    bg = np.clip(bg + noise, 195, 240).astype(np.uint8)
+
+    mask = np.zeros((size, size), dtype=np.uint8)
+    stem_x = size // 2 + (4 if view_deg == 90 else 0)
+    base_y = size - 20
+    top_y = size // 2 - 22
+
+    # Gövde (stem)
+    cv2.line(bg, (stem_x, base_y), (stem_x, top_y), (45, 145, 65), 6)
+    cv2.line(mask, (stem_x, base_y), (stem_x, top_y), 255, 6)
+
+    # Sol ve sağ kavisli mısır yaprakları (droop_px arttıkça uçları aşağı sarkar -> v_yan = dz / dt)
+    for sign in (-1, 1):
+        pts = np.array(
+            [
+                [stem_x, top_y + 12],
+                [stem_x + sign * 34, top_y - 10 + droop_px // 2],
+                [stem_x + sign * 66, top_y + 14 + droop_px],
+            ],
+            dtype=np.int32,
+        )
+        cv2.polylines(bg, [pts], isClosed=False, color=(38, 160, 58), thickness=5, lineType=cv2.LINE_AA)
+        cv2.polylines(mask, [pts], isClosed=False, color=255, thickness=5)
+
+    return bg, mask
+
+
+def generate_lightweight_sample_workspace(out_dir: Path) -> None:
+    """OneDrive'ı şişirmeden 4 benchmark veri grubunun split manifestolarını ve örnek dizilerini üretir."""
+    out_dir = Path(out_dir)
+    splits_dir = out_dir / "splits"
+
+    # 1. Aberystwyth 20 saksı split + örnek (gece boşluklu 0.0, 0.25 ve 24.0 sa eş-faz karesi dahil)
+    ab_ids = [f"psi_tray01_pot_{i:02d}" for i in range(1, 21)]
+    ab_strata = {pid: ("drought" if idx >= 10 else "control") for idx, pid in enumerate(ab_ids)}
+    ab_manifest = create_plant_id_split(ab_ids, dataset_name="aberystwyth_20pots", seed=42, strata=ab_strata)
+    save_split_manifest(ab_manifest, splits_dir / "aberystwyth_20pots_split.json")
+
+    ab_dir = out_dir / "processed" / "sample_aberystwyth"
+    sample_hours = [0.0, 0.25, 0.50, 24.0]  # Gece boşluğu sonrası 24sa eş-faz karesi dahil
+    sample_isos = [
+        "2026-05-10T08:00:00",
+        "2026-05-10T08:15:00",
+        "2026-05-10T08:30:00",
+        "2026-05-11T08:00:00",
+    ]
+    for idx, pid in enumerate(ab_ids[:3]):
+        rgbs, masks, depths = [], [], []
+        for step_idx, hrs in enumerate(sample_hours):
+            bgr, msk, dep = _render_synthetic_rosette_bgr(
+                size=192,
+                scale=1.0 + (0.015 * step_idx if hrs < 24.0 else 0.06),
+                seed=100 + idx,
+            )
+            rgbs.append(bgr)
+            masks.append(msk)
+            depths.append(dep)
+        write_standard_plant_sequence(
+            plant_dir=ab_dir / pid,
+            rgb_frames=rgbs,
+            elapsed_hours=sample_hours,
+            timestamps_iso=sample_isos,
+            depth_frames=depths,
+            mask_frames=masks,
+            condition=ab_strata[pid],
+        )
+
+    # 2. KOMATSUNA 5 bitki (%60/%20/%20 -> 3 dev, 1 val, 1 test) split manifestosu
+    kom_ids = [f"komatsuna_p{i:02d}" for i in range(1, 6)]
+    kom_manifest = create_plant_id_split(kom_ids, dataset_name="komatsuna_5plants", seed=42)
+    save_split_manifest(kom_manifest, splits_dir / "komatsuna_5plants_split.json")
+
+    # 3. OPPD Kuraklık + UNL-CPPD 13 Mısır (0° ve 90° yan görünüm sızıntısız) split manifestosu ve yerel doğrulama örneği
+    unl_base_ids = [f"unl_maize_{i:02d}" for i in range(1, 14)]
+    unl_strata = {pid: ("drought" if i > 7 else "control") for i, pid in enumerate(unl_base_ids, start=1)}
+    unl_base_manifest = create_plant_id_split(unl_base_ids, dataset_name="unl_cppd_13maize", seed=42, strata=unl_strata)
+    unl_expanded = type(unl_base_manifest)(
+        dataset_name="oppd_unl_sideview",
+        seed=42,
+        ratios=unl_base_manifest.ratios,
+        dev=sorted([f"{b}_{v}" for b in unl_base_manifest.dev for v in ("side0", "side90")]),
+        val=sorted([f"{b}_{v}" for b in unl_base_manifest.val for v in ("side0", "side90")]),
+        test=sorted([f"{b}_{v}" for b in unl_base_manifest.test for v in ("side0", "side90")]),
+    )
+    save_split_manifest(unl_expanded, splits_dir / "oppd_unl_sideview_split.json")
+
+    unl_sample_dir = out_dir / "processed" / "sample_oppd_unl"
+    for base_idx, (base_id, cond) in enumerate([("unl_maize_01", "control"), ("unl_maize_08", "drought")]):
+        for view_deg, suffix in ((0, "side0"), (90, "side90")):
+            rgbs_sv, masks_sv = [], []
+            for day in range(3):
+                droop = (day * 8) if cond == "drought" else (day * 1)
+                bgr_sv, msk_sv = _render_side_view_maize_bgr(
+                    size=192, droop_px=droop, view_deg=view_deg, seed=200 + base_idx
+                )
+                rgbs_sv.append(bgr_sv)
+                masks_sv.append(msk_sv)
+            write_standard_plant_sequence(
+                plant_dir=unl_sample_dir / f"{base_id}_{suffix}",
+                rgb_frames=rgbs_sv,
+                elapsed_hours=[0.0, 24.0, 48.0],
+                timestamps_iso=["2026-05-01T12:00:00", "2026-05-02T12:00:00", "2026-05-03T12:00:00"],
+                mask_frames=masks_sv,
+                condition=cond,
+            )
+
+    # 4. ChronoRoot 2.0 & CVPPP split manifestosu
+    cr_ids = [f"chronoroot_plate_{i:02d}" for i in range(1, 11)]
+    cr_manifest = create_plant_id_split(cr_ids, dataset_name="chronoroot_cvppp", seed=42)
+    save_split_manifest(cr_manifest, splits_dir / "chronoroot_cvppp_split.json")
+
+    print(f"[TAMAM] 4 benchmark veri grubu için Plant-ID Split Manifestoları kaydedildi: {splits_dir}")
+    print(
+        f"  -> Aberystwyth (20 saksı): {len(ab_manifest.dev)}/{len(ab_manifest.val)}/{len(ab_manifest.test)} | "
+        f"KOMATSUNA (5 bitki): {len(kom_manifest.dev)}/{len(kom_manifest.val)}/{len(kom_manifest.test)} | "
+        f"UNL-CPPD (26 yan-dizi / 13 mısır): {len(unl_expanded.dev)}/{len(unl_expanded.val)}/{len(unl_expanded.test)}"
+    )
+    print(f"[TAMAM] Hafif standart şema örnek dizileri oluşturuldu: {out_dir / 'processed'}")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(
+        description="M01 Benchmark Veri Seti İndirme, Şema Dönüştürme, Doğrulama ve Plant-ID Split Aracı"
+    )
+    parser.add_argument("--list", action="store_true", help="Kayıtlı 4 uluslararası benchmark veri grubunu listeler.")
+    parser.add_argument(
+        "--generate-sample",
+        action="store_true",
+        help="OneDrive dostu hafif standart şema örneklerini ve 4 veri grubu için %%60/%%20/%%20 split manifestolarını üretir.",
+    )
+    parser.add_argument(
+        "--download",
+        choices=list(DATASET_REGISTRY.keys()),
+        help="Seçilen benchmark veri setini raw-dir dizinine indirir.",
+    )
+    parser.add_argument(
+        "--convert",
+        choices=list(DATASET_REGISTRY.keys()),
+        help="Ham dizindeki (--input-dir) veri setini standart M01 şemasına dönüştürür ve split manifestosunu üretir.",
+    )
+    parser.add_argument(
+        "--input-dir",
+        type=Path,
+        default=None,
+        help="--convert için ham veri dizini (belirtilmezse --raw-dir/<dataset> kullanılır).",
+    )
+    parser.add_argument(
+        "--verify",
+        type=Path,
+        default=None,
+        help="Standart şemadaki bir veri seti dizininin zaman aralığı, etiket ve UNL-CPPD yan görünüm bütünlüğünü doğrular.",
+    )
+    parser.add_argument(
+        "--expected-dt",
+        type=float,
+        default=0.25,
+        help="--verify için beklenen örnekleme periyodu [saat] (ör. Aberystwyth: 0.25, KOMATSUNA: 4.0, OPPD/UNL: 24.0).",
+    )
+    parser.add_argument(
+        "--modality",
+        choices=["RGB", "RGB-D", "NIR"],
+        default="RGB",
+        help="--verify için görüntü modalitesi.",
+    )
+    parser.add_argument(
+        "--raw-dir",
+        type=Path,
+        default=PROJECT_ROOT / "data" / "raw",
+        help="Ham ZIP arşivlerinin indirileceği dizin (büyük veri için OneDrive dışı klasör önerilir).",
+    )
+    parser.add_argument(
+        "--out-dir",
+        type=Path,
+        default=PROJECT_ROOT / "data",
+        help="Standart şema ve split manifestolarının yazılacağı hedef dizin.",
+    )
+    args = parser.parse_args()
+
+    if args.list:
+        print("=== Kayıtlı Açık Erişimli Benchmark Veri Setleri (Rapor Bölüm 2.1) ===")
+        for spec in DATASET_REGISTRY.values():
+            print(f"- [{spec.key}] {spec.title}")
+            print(f"    Portal/DOI : {spec.doi_or_portal}")
+            print(f"    Boyut/Mod  : ~{spec.approx_size_gb} GB | {spec.modality} | dt={spec.sampling_period_hours} saat")
+            print(f"    Not        : {spec.notes}")
+        return 0
+
+    if args.generate_sample:
+        generate_lightweight_sample_workspace(args.out_dir)
+        return 0
+
+    if args.download:
+        spec = DATASET_REGISTRY[args.download]
+        if not spec.direct_archive_url:
+            raise CorruptInputError(f"{spec.key} için doğrudan indirme URL'si tanımlı değil: {spec.doi_or_portal}")
+        archive_path = args.raw_dir / f"{spec.key}.zip"
+        download_archive(spec.direct_archive_url, archive_path)
+        extract_dir = args.raw_dir / spec.key
+        if zipfile.is_zipfile(archive_path):
+            print(f"[AÇILIYOR] {archive_path} -> {extract_dir}")
+            with zipfile.ZipFile(archive_path, "r") as zf:
+                zf.extractall(extract_dir)
+            print(f"[TAMAM] Ham veri hazır: {extract_dir}")
+        else:
+            print(f"[BİLGİ] İndirilen dosya ZIP arşivi değil, doğrudan kaydedildi: {archive_path}")
+        return 0
+
+    if args.convert:
+        src_dir = args.input_dir or (args.raw_dir / args.convert)
+        dst_dir = args.out_dir / "processed" / args.convert
+        splits_dir = args.out_dir / "splits"
+        if args.convert == "aberystwyth":
+            pids = convert_aberystwyth_trays(src_dir, dst_dir, splits_dir=splits_dir)
+        elif args.convert == "komatsuna":
+            pids = convert_komatsuna_rgbd(src_dir, dst_dir, splits_dir=splits_dir)
+        elif args.convert == "oppd_unl":
+            pids = convert_oppd_unl_drought(src_dir, dst_dir, splits_dir=splits_dir)
+        else:
+            pids = convert_chronoroot_cvppp(src_dir, dst_dir, splits_dir=splits_dir)
+        print(f"[TAMAM] {args.convert} veri setinden {len(pids)} dizi standart şemaya aktarıldı -> {dst_dir}")
+        return 0
+
+    if args.verify is not None:
+        report = verify_dataset_directory(
+            args.verify,
+            expected_period_hours=args.expected_dt,
+            modality=args.modality,  # type: ignore[arg-type]
+        )
+        print(json.dumps(report, indent=2, ensure_ascii=False))
+        return 0
+
+    parser.print_help()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

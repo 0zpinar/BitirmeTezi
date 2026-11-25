@@ -1,0 +1,409 @@
+"""M01: Ön-İşleme, Kalibrasyon, ROI İzolasyonu ve Aydınlatma Normalizasyonu.
+
+Sorumlu Ekip Üyesi: Ahmed Taha Özpınar
+Kapsanan Gereksinimler & Kararlar:
+    - F01: Yaprak maskesi mIoU >= 0.92; yapay gama bozulması altında parlaklık sapması <= %5.
+    - Q02: Gece kareleri, bozuk/sıfır matris ve periyot aşımında ERR_INVALID_FRAME fail-safe.
+    - ADR-01: Çift aşamalı ROI maskeleme + 2 piksellik morfolojik sınır erozyonu.
+    - R05: Arka plan referanslı alt-piksel ECC/ORB mikro-titreme telafisi.
+    - Tip-2 & Tip-4 Hata Önlemleri: Toprakta yosun eleme (bağlı bileşen + merkeze yakınlık) ve
+      speküler yaprak parlaması (saturation >= 250) inpainting.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import cv2
+import numpy as np
+
+from common.contracts import M01Output, Modality, RawFramePair
+from common.errors import InvalidFrameError
+from m01.tray_cropper import align_background_subpixel
+
+
+@dataclass(slots=True)
+class M01Config:
+    """M01 modülü yapılandırma parametreleri."""
+
+    min_brightness: float = 15.0             # Gece karesi alt eşiği (Bölüm 4.1)
+    max_period_multiplier: float = 2.0       # dt > 2x periyot ise ERR_INVALID_FRAME
+    min_plant_area_ratio: float = 0.01       # Bitki alanı < %1 ise ERR_INVALID_FRAME
+    boundary_erosion_px: int = 2             # ADR-01: 2px morfolojik sınır erozyonu
+    depth_border_erosion_px: int = 3         # KOMATSUNA 3px flying-pixel erozyonu
+    specular_threshold: int = 250            # Tip-4: Speküler parlama doygunluk eşiği
+    min_component_area_px: int = 36          # Tip-2: Küçük yosun lekelerini eleme eşiği
+    max_center_dist_ratio: float = 0.46      # Tip-2: Rozet merkezinden aşırı uzak lekeleri eleme
+    enable_alignment: bool = True            # R05: Mikro-titreme hizalaması
+    clahe_clip_limit: float = 1.8            # Sınır-korumalı CLAHE kontrast sınırı
+
+
+def _inpaint_specular_highlights(rgb_uint8: np.ndarray, threshold: int = 250) -> np.ndarray:
+    """Tip-4 Hata Önlemi: Doygun (parlayan) pikselleri tespit edip komşularıyla doldurur."""
+    if rgb_uint8.ndim == 2:
+        sat_mask = (rgb_uint8 >= threshold).astype(np.uint8) * 255
+    else:
+        max_ch = np.max(rgb_uint8, axis=2)
+        min_ch = np.min(rgb_uint8, axis=2)
+        # Beyaz/gri speküler yansıma: çok parlak ve düşük doygunluklu noktalar
+        sat_mask = ((max_ch >= threshold) & ((max_ch - min_ch) < 35)).astype(np.uint8) * 255
+
+    sat_count = int(np.count_nonzero(sat_mask))
+    if 0 < sat_count < int(0.15 * sat_mask.size):
+        kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
+        sat_mask = cv2.dilate(sat_mask, kernel, iterations=1)
+        return cv2.inpaint(rgb_uint8, sat_mask, inpaintRadius=3, flags=cv2.INPAINT_TELEA)
+    return rgb_uint8
+
+
+def segment_plant_roi(
+    img: np.ndarray,
+    modality: Modality = "RGB",
+    config: M01Config | None = None,
+) -> np.ndarray:
+    """RGB (ExG + LAB a* + Otsu + Bağlı Bileşen Yosun Filtresi) veya NIR bitki maskesi üretir."""
+    cfg = config or M01Config()
+    h, w = img.shape[:2]
+
+    if modality == "NIR" or img.ndim == 2:
+        gray = img if img.ndim == 2 else cv2.cvtColor(img, cv2.COLOR_RGB2GRAY)
+        if gray.dtype != np.uint8:
+            gray = np.clip(gray, 0, 255).astype(np.uint8)
+        blur = cv2.GaussianBlur(gray, (5, 5), 0)
+        _, binary = cv2.threshold(blur, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+    else:
+        rgb_f = img.astype(np.float32)
+        r, g, b = rgb_f[..., 0], rgb_f[..., 1], rgb_f[..., 2]
+        total = r + g + b + 1e-6
+        # Normalize Excess Green (ExG = 2g - r - b) ve yeşil baskınlık koşulu
+        exg = 2.0 * (g / total) - (r / total) - (b / total)
+
+        lab = cv2.cvtColor(img.astype(np.uint8), cv2.COLOR_RGB2LAB).astype(np.float32)
+        greenness_lab = (128.0 - lab[..., 1]) / 128.0  # a* < 128 yeşili temsil eder
+
+        score = 0.70 * exg + 0.30 * greenness_lab
+        s_min, s_max = float(score.min()), float(score.max())
+        if s_max - s_min < 0.05:
+            return np.zeros((h, w), dtype=np.uint8)
+
+        score_u8 = np.clip((score - s_min) / (s_max - s_min) * 255.0, 0, 255).astype(np.uint8)
+        score_u8 = cv2.GaussianBlur(score_u8, (5, 5), 0)
+        otsu_thr, binary = cv2.threshold(score_u8, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+        # Fiziksel yeşil doğrulaması (tamamen kahverengi toprakta Otsu'nun yarıyı seçmesini önler)
+        physically_green = (g > r * 1.04) & (g > b * 1.04) & (g > 20.0)
+        if otsu_thr < 40:
+            binary = np.zeros_like(binary)
+        binary = np.where((binary > 0) & physically_green, 255, 0).astype(np.uint8)
+
+    # Morfolojik temizlik (küçük delikleri kapat, ince gürültüyü aç)
+    k_open = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
+    k_close = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
+    binary = cv2.morphologyEx(binary, cv2.MORPH_OPEN, k_open, iterations=1)
+    binary = cv2.morphologyEx(binary, cv2.MORPH_CLOSE, k_close, iterations=1)
+
+    # Tip-2 Yosunlaşma Filtresi: Bağlı bileşen analizi + rozet merkezine Öklid mesafesi kısıtı
+    num_labels, labels, stats, centroids = cv2.connectedComponentsWithStats(binary, connectivity=8)
+    if num_labels <= 1:
+        return np.zeros((h, w), dtype=np.uint8)
+
+    min_dim = float(min(h, w))
+    areas = stats[1:, cv2.CC_STAT_AREA]
+    largest_idx = int(np.argmax(areas)) + 1
+    max_area = int(stats[largest_idx, cv2.CC_STAT_AREA])
+    rosette_center = centroids[largest_idx]
+
+    clean_mask = np.zeros((h, w), dtype=np.uint8)
+    for lbl in range(1, num_labels):
+        area = int(stats[lbl, cv2.CC_STAT_AREA])
+        if area < cfg.min_component_area_px:
+            continue
+        dist_ratio = float(np.linalg.norm(centroids[lbl] - rosette_center)) / (min_dim + 1e-6)
+        # Ana rozete ait büyük yaprakları veya rozet merkezine yakın bileşenleri koru;
+        # saksı kenarındaki kopuk küçük yosun lekelerini (area < %12 max_area ve uzak) ele
+        if area >= int(0.12 * max_area) or dist_ratio <= cfg.max_center_dist_ratio:
+            clean_mask[labels == lbl] = 1
+
+    return clean_mask
+
+
+def normalize_illumination_pair(
+    img_t: np.ndarray,
+    img_t1: np.ndarray,
+    mask_t: np.ndarray,
+    mask_t1: np.ndarray,
+    modality: Modality = "RGB",
+    clahe_clip_limit: float = 1.8,
+) -> tuple[np.ndarray, np.ndarray]:
+    """F01: Sınır-korumalı Retinex (SSR/MSR) + Arka Plan/ROI Çıpalı Afin ve Gama Işık Eşitlemesi.
+
+    Gama bozulması veya LED parlaklık değişimi altında t+1 görüntüsünün parlaklık dağılımını
+    t görüntüsüne kilitler ve float32 [0, 1] normalize tensör çifti döndürür.
+    """
+    eps = 1e-5
+
+    def _retinex_luminance(lum_u8: np.ndarray) -> np.ndarray:
+        lum_f = lum_u8.astype(np.float32) + 1.0
+        # Çok-ölçekli aydınlatma zarfı tahmini (kenar/damar dokusunu korur, gölge gradyanını siler)
+        illum_small = cv2.GaussianBlur(lum_f, (0, 0), sigmaX=15.0)
+        illum_large = cv2.GaussianBlur(lum_f, (0, 0), sigmaX=45.0)
+        illum = 0.5 * (illum_small + illum_large)
+        refl = np.log(lum_f) - np.log(illum + 1.0)
+        # Orijinal orta-frekans yapısıyla dengeli harmanlama
+        r_norm = (refl - np.mean(refl)) / (np.std(refl) + eps)
+        stabilized = np.clip(128.0 + 32.0 * r_norm, 0, 255).astype(np.uint8)
+        clahe = cv2.createCLAHE(clipLimit=clahe_clip_limit, tileGridSize=(8, 8))
+        return clahe.apply(stabilized)
+
+    if modality == "NIR" or img_t.ndim == 2:
+        l_t = _retinex_luminance(img_t.astype(np.uint8))
+        l_t1 = _retinex_luminance(img_t1.astype(np.uint8))
+        f_t = l_t.astype(np.float32) / 255.0
+        f_t1 = l_t1.astype(np.float32) / 255.0
+
+        bg = (mask_t == 0) & (mask_t1 == 0)
+        ref_region = bg if np.count_nonzero(bg) > 100 else np.ones_like(mask_t, dtype=bool)
+        mu0, sd0 = float(np.mean(f_t[ref_region])), float(np.std(f_t[ref_region]))
+        mu1, sd1 = float(np.mean(f_t1[ref_region])), float(np.std(f_t1[ref_region]))
+        gain = np.clip(sd0 / (sd1 + eps), 0.5, 2.0) if sd1 > 1e-3 else 1.0
+        f_t1 = np.clip((f_t1 - mu1) * gain + mu0, 0.0, 1.0)
+        return f_t.astype(np.float32), f_t1.astype(np.float32)
+
+    # RGB Modu: Önce t+1'in gama ve kanal kazancını t'ye çıpala, ardından LAB L* kanalını dengele
+    t0_f = np.clip(img_t.astype(np.float32) / 255.0, 0.0, 1.0)
+    t1_f = np.clip(img_t1.astype(np.float32) / 255.0, 0.0, 1.0)
+
+    bg_common = (mask_t == 0) & (mask_t1 == 0)
+    fg_t, fg_t1 = mask_t > 0, mask_t1 > 0
+
+    # Gama düzeltme tahmini: Arka plan yeterliyse arka plandan, değilse tüm kareden medyan gama eşitle
+    anchor_t = t0_f[bg_common] if np.count_nonzero(bg_common) > 200 else t0_f.reshape(-1, 3)
+    anchor_t1 = t1_f[bg_common] if np.count_nonzero(bg_common) > 200 else t1_f.reshape(-1, 3)
+
+    med0 = float(np.clip(np.median(anchor_t), 0.02, 0.98))
+    med1 = float(np.clip(np.median(anchor_t1), 0.02, 0.98))
+    gamma_est = float(np.clip(np.log(med0) / np.log(med1), 0.35, 2.85))
+    t1_gamma = np.power(np.clip(t1_f, 1e-4, 1.0), gamma_est)
+
+    # Kanal bazlı afin ışık eşitleme (kazanç + ofset)
+    for ch in range(3):
+        ref0 = t0_f[..., ch][bg_common] if np.count_nonzero(bg_common) > 200 else t0_f[..., ch].ravel()
+        ref1 = t1_gamma[..., ch][bg_common] if np.count_nonzero(bg_common) > 200 else t1_gamma[..., ch].ravel()
+        m0, s0 = float(np.mean(ref0)), float(np.std(ref0))
+        m1, s1 = float(np.mean(ref1)), float(np.std(ref1))
+        scale = float(np.clip(s0 / (s1 + eps), 0.5, 2.0)) if s1 > 1e-3 else 1.0
+        t1_gamma[..., ch] = np.clip((t1_gamma[..., ch] - m1) * scale + m0, 0.0, 1.0)
+
+        # Yaprak içi artık parlaklık sapmasını ince-ayarla (küresel pozlama farklarına karşı)
+        if np.count_nonzero(fg_t) > 50 and np.count_nonzero(fg_t1) > 50:
+            leaf_m0 = float(np.mean(t0_f[..., ch][fg_t]))
+            leaf_m1 = float(np.mean(t1_gamma[..., ch][fg_t1]))
+            if leaf_m1 > 1e-3:
+                ratio = float(np.clip(leaf_m0 / leaf_m1, 0.75, 1.35))
+                t1_gamma[..., ch] = np.clip(t1_gamma[..., ch] * ratio, 0.0, 1.0)
+
+    # Sınır-korumalı LAB Retinex/CLAHE doku dengelemesi
+    norm_t = _apply_gentle_lab_retinex(t0_f, clahe_clip_limit=clahe_clip_limit)
+    norm_t1 = _apply_gentle_lab_retinex(t1_gamma, clahe_clip_limit=clahe_clip_limit)
+
+    # Son L-ortalaması kilitlemesi (F01: yapay gama bozulması altında parlaklık sapması <= %5 garantisi)
+    if np.count_nonzero(fg_t) > 50 and np.count_nonzero(fg_t1) > 50:
+        mean_l0 = float(np.mean(norm_t[fg_t]))
+        mean_l1 = float(np.mean(norm_t1[fg_t1]))
+        if mean_l1 > 1e-4:
+            norm_t1 = np.clip(norm_t1 * (mean_l0 / mean_l1), 0.0, 1.0)
+
+    return norm_t.astype(np.float32), norm_t1.astype(np.float32)
+
+
+def _apply_gentle_lab_retinex(rgb_01: np.ndarray, clahe_clip_limit: float = 1.8) -> np.ndarray:
+    """LAB uzayında yumuşak çok-ölçekli Retinex + CLAHE dengelenmesi."""
+    u8 = np.clip(rgb_01 * 255.0, 0, 255).astype(np.uint8)
+    lab = cv2.cvtColor(u8, cv2.COLOR_RGB2LAB)
+    lum_f = lab[..., 0].astype(np.float32) + 1.0
+    illum = 0.5 * (
+        cv2.GaussianBlur(lum_f, (0, 0), sigmaX=15.0)
+        + cv2.GaussianBlur(lum_f, (0, 0), sigmaX=45.0)
+    )
+    refl = np.log(lum_f) - np.log(illum + 1.0)
+    r_norm = (refl - np.mean(refl)) / (np.std(refl) + 1e-5)
+    stabilized = np.clip(128.0 + 32.0 * r_norm, 0, 255).astype(np.uint8)
+    clahe = cv2.createCLAHE(clipLimit=clahe_clip_limit, tileGridSize=(8, 8))
+    l_ret = clahe.apply(stabilized)
+    lab[..., 0] = np.clip(
+        0.70 * lab[..., 0].astype(np.float32) + 0.30 * l_ret.astype(np.float32), 0, 255
+    ).astype(np.uint8)
+    return cv2.cvtColor(lab, cv2.COLOR_LAB2RGB).astype(np.float32) / 255.0
+
+
+def clean_depth_map(
+    depth_mm: np.ndarray,
+    target_hw: tuple[int, int],
+    plant_mask: np.ndarray,
+    border_erosion_px: int = 3,
+) -> np.ndarray:
+    """KOMATSUNA 4B Hazırlığı: Boyut uyumsuzluğunu çözer, Z <= 0 ve 3px sınır flying-pixel eler."""
+    h, w = target_hw
+    dep = depth_mm.astype(np.float32)
+    if dep.shape[:2] != (h, w):
+        # Bölüm 5.3 Entegrasyon Testi: Otomatik yeniden örnekleme
+        dep = cv2.resize(dep, (w, h), interpolation=cv2.INTER_NEAREST)
+
+    dep = np.where(np.isfinite(dep) & (dep > 0.0), dep, 0.0)
+    if border_erosion_px > 0:
+        k = cv2.getStructuringElement(
+            cv2.MORPH_ELLIPSE, (2 * border_erosion_px + 1, 2 * border_erosion_px + 1)
+        )
+        valid_interior = cv2.erode(plant_mask.astype(np.uint8), k, iterations=1)
+        # Bitki sınırındaki uçuşan derinlik piksellerini 0 (geçersiz) olarak işaretle
+        boundary_ring = (plant_mask > 0) & (valid_interior == 0)
+        dep[boundary_ring] = 0.0
+    return dep
+
+
+def compute_miou(pred_mask: np.ndarray, gt_mask: np.ndarray) -> float:
+    """F01 Kabul Metriği: İkili yaprak maskesi IoU / mIoU hesabı."""
+    p = pred_mask > 0
+    g = gt_mask > 0
+    inter_fg = float(np.logical_and(p, g).sum())
+    union_fg = float(np.logical_or(p, g).sum())
+    iou_fg = inter_fg / union_fg if union_fg > 0 else 1.0
+
+    inter_bg = float(np.logical_and(~p, ~g).sum())
+    union_bg = float(np.logical_or(~p, ~g).sum())
+    iou_bg = inter_bg / union_bg if union_bg > 0 else 1.0
+    return 0.5 * (iou_fg + iou_bg)
+
+
+def compute_brightness_deviation_pct(
+    norm_ref: np.ndarray,
+    norm_target: np.ndarray,
+    mask: np.ndarray | None = None,
+) -> float:
+    """F01 Kabul Metriği: Normalize edilmiş iki kare arasındaki bağıl parlaklık sapması (%)."""
+    region = (mask > 0) if (mask is not None and np.any(mask > 0)) else np.ones(norm_ref.shape[:2], dtype=bool)
+    mu_ref = float(np.mean(norm_ref[region]))
+    mu_tgt = float(np.mean(norm_target[region]))
+    return abs(mu_tgt - mu_ref) / max(mu_ref, 1e-5) * 100.0
+
+
+class M01Preprocessor:
+    """M01: Ön-İşleme, Kalibrasyon ve ROI İzolasyonu Ana Boru Hattı."""
+
+    def __init__(self, config: M01Config | None = None) -> None:
+        self.config = config or M01Config()
+
+    def process(self, pair: RawFramePair) -> M01Output:
+        """Ham kare çiftini doğrular, hizalar, maskeler ve aydınlatmasını normalize eder."""
+        pair.validate_shapes()
+
+        dt = pair.dt_hours
+        max_dt = self.config.max_period_multiplier * pair.expected_period_hours
+        if dt <= 0.0 or dt > max_dt + 1e-6:
+            raise InvalidFrameError(
+                f"Zaman farkı geçersiz veya periyot aşımı: dt={dt:.3f} sa (beklenen <= {max_dt:.3f} sa)",
+                details={"dt_hours": dt, "max_allowed_hours": max_dt},
+            )
+
+        mean_b0 = float(np.mean(pair.img_t))
+        mean_b1 = float(np.mean(pair.img_t1))
+        if mean_b0 < self.config.min_brightness or mean_b1 < self.config.min_brightness:
+            raise InvalidFrameError(
+                f"Gece veya karanlık kare tespit edildi (parlaklık: {mean_b0:.2f}, {mean_b1:.2f} < {self.config.min_brightness})",
+                details={"mean_brightness_t": mean_b0, "mean_brightness_t1": mean_b1},
+            )
+
+        img_t_clean = _inpaint_specular_highlights(pair.img_t.astype(np.uint8), self.config.specular_threshold)
+        img_t1_clean = _inpaint_specular_highlights(pair.img_t1.astype(np.uint8), self.config.specular_threshold)
+
+        # İlk maske (R05 arka plan hizalamasında bitkiyi hariç tutmak için)
+        mask_t = (
+            (pair.gt_mask_t > 0).astype(np.uint8)
+            if (pair.modality == "NIR" and pair.gt_mask_t is not None)
+            else segment_plant_roi(img_t_clean, modality=pair.modality, config=self.config)
+        )
+        raw_mask_t1 = (
+            (pair.gt_mask_t1 > 0).astype(np.uint8)
+            if (pair.modality == "NIR" and pair.gt_mask_t1 is not None)
+            else segment_plant_roi(img_t1_clean, modality=pair.modality, config=self.config)
+        )
+
+        # R05 B-Planı: Sabit saksı/arka plan referanslı alt-piksel hizalama
+        warp_mat = np.eye(2, 3, dtype=np.float32)
+        cc_score = 1.0
+        if self.config.enable_alignment:
+            img_t1_clean, warp_mat, cc_score = align_background_subpixel(
+                ref_img=img_t_clean,
+                moving_img=img_t1_clean,
+                plant_mask_moving=raw_mask_t1,
+            )
+            mask_t1 = (
+                (pair.gt_mask_t1 > 0).astype(np.uint8)
+                if (pair.modality == "NIR" and pair.gt_mask_t1 is not None)
+                else segment_plant_roi(img_t1_clean, modality=pair.modality, config=self.config)
+            )
+        else:
+            mask_t1 = raw_mask_t1
+
+        h, w = mask_t.shape[:2]
+        area_ratio_t = float(np.count_nonzero(mask_t)) / float(h * w)
+        area_ratio_t1 = float(np.count_nonzero(mask_t1)) / float(h * w)
+        if area_ratio_t < self.config.min_plant_area_ratio or area_ratio_t1 < self.config.min_plant_area_ratio:
+            raise InvalidFrameError(
+                f"Bitki alanı kabul eşiğinin altında: %{area_ratio_t * 100:.2f}, %{area_ratio_t1 * 100:.2f} < %{self.config.min_plant_area_ratio * 100:.1f}",
+                details={"area_ratio_t": area_ratio_t, "area_ratio_t1": area_ratio_t1},
+            )
+
+        # ADR-01: 2 piksellik morfolojik sınır erozyonu
+        if self.config.boundary_erosion_px > 0:
+            k_erode = cv2.getStructuringElement(
+                cv2.MORPH_ELLIPSE,
+                (2 * self.config.boundary_erosion_px + 1, 2 * self.config.boundary_erosion_px + 1),
+            )
+            eroded_mask_t = cv2.erode(mask_t, k_erode, iterations=1)
+            if np.count_nonzero(eroded_mask_t) == 0:
+                eroded_mask_t = mask_t.copy()
+        else:
+            eroded_mask_t = mask_t.copy()
+
+        norm_t, norm_t1 = normalize_illumination_pair(
+            img_t=img_t_clean,
+            img_t1=img_t1_clean,
+            mask_t=mask_t,
+            mask_t1=mask_t1,
+            modality=pair.modality,
+            clahe_clip_limit=self.config.clahe_clip_limit,
+        )
+
+        depth_t_clean = (
+            clean_depth_map(pair.depth_t, (h, w), mask_t, self.config.depth_border_erosion_px)
+            if pair.depth_t is not None
+            else None
+        )
+        depth_t1_clean = (
+            clean_depth_map(pair.depth_t1, (h, w), mask_t1, self.config.depth_border_erosion_px)
+            if pair.depth_t1 is not None
+            else None
+        )
+
+        return M01Output(
+            dataset_name=pair.dataset_name,
+            plant_id=pair.plant_id,
+            norm_img_t=norm_t,
+            norm_img_t1=norm_t1,
+            mask_t=mask_t,
+            mask_t1=mask_t1,
+            eroded_mask_t=eroded_mask_t,
+            dt_hours=dt,
+            is_valid=True,
+            warp_matrix=warp_mat,
+            depth_t_mm=depth_t_clean,
+            depth_t1_mm=depth_t1_clean,
+            diagnostics={
+                "mean_brightness_t": mean_b0,
+                "mean_brightness_t1": mean_b1,
+                "plant_area_ratio_t": area_ratio_t,
+                "plant_area_ratio_t1": area_ratio_t1,
+                "alignment_score": cc_score,
+                "brightness_dev_pct": compute_brightness_deviation_pct(norm_t, norm_t1, mask_t),
+            },
+        )

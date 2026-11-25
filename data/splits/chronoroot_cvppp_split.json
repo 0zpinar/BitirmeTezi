@@ -1,0 +1,31 @@
+{
+  "dataset_name": "chronoroot_cvppp",
+  "seed": 42,
+  "ratios": [
+    0.6,
+    0.2,
+    0.2
+  ],
+  "dev": [
+    "chronoroot_plate_01",
+    "chronoroot_plate_03",
+    "chronoroot_plate_04",
+    "chronoroot_plate_06",
+    "chronoroot_plate_07",
+    "chronoroot_plate_08"
+  ],
+  "val": [
+    "chronoroot_plate_05",
+    "chronoroot_plate_10"
+  ],
+  "test": [
+    "chronoroot_plate_02",
+    "chronoroot_plate_09"
+  ],
+  "counts": {
+    "total": 10,
+    "dev": 6,
+    "val": 2,
+    "test": 2
+  }
+}
