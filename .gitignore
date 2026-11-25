@@ -1,0 +1,31 @@
+# Sanal ortam ve Python önbellekleri
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Büyük veri setleri ve deney çıktıları (OneDrive senkronizasyonunu şişirmemek için)
+data/raw/
+data/processed/
+data/synthetic_benchmark/
+outputs/
+*.zip
+*.tar.gz
+*.7z
+
+# Örnek şema ve küçük manifest dosyalarını koru
+!data/.gitkeep
+!data/splits/
+
+# IDE ve İşletim Sistemi
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "plant-kinematics-4d"
+version = "0.1.0"
+description = "Zaman-Atlamalı Görüntü Dizilerinde Elastik Optik Akış ve Kinematik Alan Analizi ile 4B Bitki Büyüme Dinamiği ve Erken Stres Tespiti"
+readme = "README.md"
+requires-python = ">=3.10"
+authors = [
+    { name = "Ahmed Taha Özpınar" },
+    { name = "Ahmet Eren Aktaş" },
+    { name = "Sinan Kabak" },
+]
+dependencies = [
+    "numpy>=1.26.0",
+    "opencv-contrib-python>=4.9.0",
+    "scipy>=1.12.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0.0",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+addopts = "-v --tb=short"
