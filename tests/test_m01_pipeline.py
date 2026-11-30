@@ -26,6 +26,11 @@ from common.errors import (
     DataLeakageError,
     InvalidFrameError,
 )
+from m01.diagnostics import (
+    compute_motion_snr,
+    evaluate_adr01_boundary_ablation,
+    select_adaptive_stride_k,
+)
 from m01.preprocessing import (
     M01Config,
     M01Preprocessor,
@@ -101,6 +106,11 @@ def test_standard_schema_out_of_order_and_isophase_24h(tmp_path: Path) -> None:
     hrs, ref = parse_timestamp_to_hours("2026-05-10_08-15")
     hrs2, _ = parse_timestamp_to_hours("2026-05-10_09-00", ref)
     assert hrs == 0.0 and np.isclose(hrs2, 0.75)
+
+    # Gerçek Aberystwyth çift tireli (--) ve saniyeli dosya adı zaman damgası doğrulaması
+    ab_h0, ab_ref = parse_timestamp_to_hours("PSI_Tray031_2016-01-05--20-50-09_top")
+    ab_h1, _ = parse_timestamp_to_hours("PSI_Tray031_2016-01-06--20-59-27_top", ab_ref)
+    assert ab_h0 == 0.0 and np.isclose(ab_h1, 24.155, atol=1e-3)
 
 
 def test_f01_roi_miou_moss_rejection_and_gamma_normalization() -> None:
@@ -275,3 +285,46 @@ def test_converters_preserve_night_gaps_and_prevent_sideview_leakage(tmp_path: P
     cr_loader = PlantSequenceLoader(cr_out / "plate_01", modality="NIR")
     pair_nir = next(cr_loader.iter_pairs())
     assert pair_nir.img_t.ndim == 2 and pair_nir.gt_mask_t is not None
+
+
+def test_week3_adr01_boundary_ablation_and_adr02_r02_adaptive_stride(tmp_path: Path) -> None:
+    """Hafta 3: ADR-01 (>= %40 sınır hatası düşüşü), ADR-02 adaptif adım k ve R02 çok-adımlı pencere."""
+    from verification.synthetic_simulator import SyntheticWarpParams, generate_synthetic_pair
+
+    # 1. ADR-02 dinamik adım k seçimi ve hızlı salınımda k=1 geri-dönüşü
+    assert select_adaptive_stride_k(0.18, current_k=1) == 8   # 0.18 * 8 = 1.44 px in [1.0, 4.0]
+    assert select_adaptive_stride_k(0.45, current_k=1) == 4   # 0.45 * 4 = 1.80 px in [1.0, 4.0]
+    assert select_adaptive_stride_k(2.20, current_k=1) == 1   # Zaten ideal bantta
+    assert select_adaptive_stride_k(5.60, current_k=1) == 1   # Hızlı yaprak salınımı -> örtüşmeyi önle (k=1)
+
+    # 2. R02 düşük SNR (< 2.0) tespiti
+    rgb, mask = create_synthetic_rosette_base(256, 256, seed=61)
+    rng = np.random.default_rng(61)
+    noisy_flow = rng.normal(0.0, 0.25, size=(256, 256, 2)).astype(np.float32)
+    snr_low = compute_motion_snr(noisy_flow, mask, current_k=1)
+    assert snr_low.is_low_snr_r02
+    assert snr_low.recommended_stride_k in (4, 8)
+
+    # 3. R02 B-Planı çok-adımlı pencere (t+1, t+4, t+8) üretimi
+    bgr = cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
+    seq_dir = tmp_path / "pot_multistride"
+    write_standard_plant_sequence(
+        seq_dir,
+        rgb_frames=[bgr] * 10,
+        elapsed_hours=[i * 0.25 for i in range(10)],
+    )
+    loader = PlantSequenceLoader(seq_dir, expected_period_hours=0.25)
+    win = loader.iter_multistride_window(0, strides=(1, 4, 8))
+    assert set(win.keys()) == {1, 4, 8}
+    assert np.isclose(win[1].dt_hours, 0.25)
+    assert np.isclose(win[4].dt_hours, 1.00)
+    assert np.isclose(win[8].dt_hours, 2.00)
+
+    # 4. ADR-01 S1 vs S2 sınır diverjans hatası düşüşü (>= %40 kanıtı)
+    sample = generate_synthetic_pair(rgb, mask, SyntheticWarpParams(alpha=0.04, composite_static_bg=True))
+    adr01 = evaluate_adr01_boundary_ablation(
+        sample.img_t, sample.img_t1, sample.mask_t, sample.gt_divergence, dt_hours=1.0, erosion_px=2
+    )
+    assert adr01.passed_adr01_40pct_criterion, (
+        f"ADR-01 sınır hatası düşüşü %40 altında kaldı: %{adr01.boundary_error_reduction_pct:.2f}"
+    )

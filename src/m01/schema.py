@@ -24,7 +24,7 @@ from common.contracts import Modality, RawFramePair
 from common.errors import CorruptInputError
 
 _FILENAME_TS_PATTERN = re.compile(
-    r"(?P<year>\d{4})[-_](?P<month>\d{2})[-_](?P<day>\d{2})[T_\- ](?P<hour>\d{2})[-_:](?P<minute>\d{2})(?:[-_:](?P<second>\d{2}))?"
+    r"(?P<year>\d{4})[-_](?P<month>\d{2})[-_](?P<day>\d{2})[T_\- ]+(?P<hour>\d{2})[-_:](?P<minute>\d{2})(?:[-_:](?P<second>\d{2}))?"
 )
 
 
@@ -299,3 +299,36 @@ class PlantSequenceLoader:
                     frame_id_t=r0.frame_id,
                     frame_id_t1=r1.frame_id,
                 )
+
+    def iter_multistride_window(
+        self,
+        anchor_idx: int,
+        strides: tuple[int, ...] = (1, 4, 8),
+    ) -> dict[int, RawFramePair]:
+        """R02 B-Planı (Temporal Stride Stacking): Sabit t anından (t+1, t+4, t+8) çiftlerini birlikte üretir."""
+        if anchor_idx < 0 or anchor_idx >= len(self.records):
+            raise IndexError(f"anchor_idx sınır dışı: {anchor_idx}")
+        r0 = self.records[anchor_idx]
+        img0, dep0, msk0 = self._read_single(r0)
+        out: dict[int, RawFramePair] = {}
+        for k in strides:
+            if k >= 1 and (anchor_idx + k) < len(self.records):
+                rk = self.records[anchor_idx + k]
+                imgk, depk, mskk = self._read_single(rk)
+                out[int(k)] = RawFramePair(
+                    dataset_name=self.dataset_name,
+                    plant_id=self.plant_id,
+                    img_t=img0,
+                    img_t1=imgk,
+                    timestamp_t_hours=r0.elapsed_hours,
+                    timestamp_t1_hours=rk.elapsed_hours,
+                    expected_period_hours=self.expected_period_hours * k,
+                    modality=self.modality,
+                    depth_t=dep0,
+                    depth_t1=depk,
+                    gt_mask_t=msk0,
+                    gt_mask_t1=mskk,
+                    frame_id_t=r0.frame_id,
+                    frame_id_t1=rk.frame_id,
+                )
+        return out
