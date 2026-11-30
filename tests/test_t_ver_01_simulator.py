@@ -18,8 +18,10 @@ import pytest
 from common.contracts import M01Output, M02Output, RawFramePair
 from m01.preprocessing import M01Config, M01Preprocessor
 from m02.base import OpticalFlowEngineBase
+from verification.m02_harness import evaluate_m02_engine_on_samples
 from verification.synthetic_simulator import (
     SyntheticWarpParams,
+    analyze_r01_aperture_staircasing,
     build_benchmark_parameter_grid,
     compute_divergence_scharr,
     compute_divergence_wls_affine,
@@ -160,3 +162,27 @@ def test_real_leaf_pool_loading_and_warping(tmp_path) -> None:
     sample = generate_synthetic_pair(loaded_rgb, loaded_mask, SyntheticWarpParams(alpha=0.025))
     eval_res = evaluate_flow_prediction(sample.gt_flow_px, sample)
     assert eval_res.relative_divergence_mae_pct < 0.1
+
+
+def test_r01_trigger_detection_and_m02_acceptance_harness() -> None:
+    """Bölüm 7 Risk R01 & Hafta 2 M02 Koşucusu: Yaprak ortasında sıfır hız/basamaklama tespiti."""
+    rgb, mask = create_synthetic_rosette_base(300, 300, seed=19)
+    sample = generate_synthetic_pair(rgb, mask, SyntheticWarpParams(alpha=0.05, composite_static_bg=True))
+
+    # 1. İdeal analitik akışta R01 tetiklenmemeli ve toprak sızıntısı tam 0.0 olmalı
+    clean_diag = analyze_r01_aperture_staircasing(sample.gt_flow_px, sample)
+    assert not clean_diag.r01_triggered
+    assert clean_diag.soil_leakage_mean_flow_px == 0.0
+
+    # 2. Yapay Aperture Problem / Basamaklama: Yaprak iç bölgesinde hızı sıfırla (yalnızca kenarlar hareketli)
+    dist = cv2.distanceTransform(sample.mask_t, cv2.DIST_L2, 5)
+    hollow_flow = sample.gt_flow_px.copy()
+    hollow_flow[dist > 5.0] = 0.0
+    bad_diag = analyze_r01_aperture_staircasing(hollow_flow, sample)
+    assert bad_diag.r01_triggered, "Yaprak ortasında sıfır hız oluşmasına rağmen R01 tetiklenmedi!"
+    assert bad_diag.zero_velocity_center_ratio > 0.25 or bad_diag.center_to_edge_error_ratio > 3.0
+
+    # 3. M02 kabul koşucusunun uçtan uca rapor üretmesi
+    report = evaluate_m02_engine_on_samples(_ReferenceDISFlowEngine(), [sample])
+    assert report.num_pairs == 1
+    assert report.passed_zero_soil_leakage

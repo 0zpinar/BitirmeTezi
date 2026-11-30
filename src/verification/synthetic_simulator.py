@@ -75,6 +75,18 @@ class VerificationMetrics:
     relative_divergence_mae_pct: float
 
 
+@dataclass(slots=True)
+class R01Diagnostics:
+    """Rapor Bölüm 7 (Risk R01) & Bölüm 1.2: Yaprak içi dokusuzluk ve basamaklama tanı metrikleri."""
+
+    center_div_mse: float
+    edge_div_mse: float
+    center_to_edge_error_ratio: float
+    zero_velocity_center_ratio: float
+    soil_leakage_mean_flow_px: float
+    r01_triggered: bool
+
+
 def compute_leaf_centroid(mask: np.ndarray) -> tuple[float, float]:
     """Yaprak maskesinin kütle merkezini x_c = (x_c, y_c) alt-piksel hassasiyetinde hesaplar."""
     ys, xs = np.nonzero(mask > 0)
@@ -400,6 +412,70 @@ def evaluate_flow_prediction(
         pred_mean_divergence=pred_div,
         gt_mean_divergence=gt_div,
         relative_divergence_mae_pct=rel_mae_pct,
+    )
+
+
+def analyze_r01_aperture_staircasing(
+    pred_flow_px: np.ndarray,
+    sample: SyntheticPairSample,
+    boundary_exclude_px: float = 2.0,
+    ratio_trigger_threshold: float = 3.0,
+) -> R01Diagnostics:
+    """Bölüm 7 Risk R01 Tetikleyicisi: Yaprak merkezi ile kenarı arasındaki diverjans hata oranını ölçer.
+
+    Tetikleyici Kanıt (Rapor s. 12):
+        Yaprak merkezindeki diverjans varyansının/hatasının kenarlara göre > 3 kat hatalı çıkması
+        veya yaprak ortasında sıfır hız çıkması (Bölüm 1.2) durumunda B-Planı (TPS + WLS Afin) tetiklenir.
+    """
+    mask_u8 = (sample.mask_t > 0).astype(np.uint8)
+    dist = cv2.distanceTransform(mask_u8, cv2.DIST_L2, 5)
+    interior = dist >= boundary_exclude_px
+
+    # Toprak (arka plan) sahte akış sızıntısı kontrolü (Bölüm 1.2 Başarısızlık Kriteri)
+    soil_region = mask_u8 == 0
+    flow_mag = np.hypot(pred_flow_px[..., 0], pred_flow_px[..., 1])
+    soil_leak = float(np.mean(flow_mag[soil_region])) if np.any(soil_region) else 0.0
+
+    if np.count_nonzero(interior) < 20:
+        return R01Diagnostics(
+            center_div_mse=0.0,
+            edge_div_mse=0.0,
+            center_to_edge_error_ratio=1.0,
+            zero_velocity_center_ratio=0.0,
+            soil_leakage_mean_flow_px=soil_leak,
+            r01_triggered=False,
+        )
+
+    split_dist = float(np.median(dist[interior]))
+    edge_zone = interior & (dist <= split_dist)
+    center_zone = interior & (dist > split_dist)
+    if np.count_nonzero(center_zone) < 8 or np.count_nonzero(edge_zone) < 8:
+        center_zone = interior
+        edge_zone = interior
+
+    pred_div_map = compute_divergence_scharr(pred_flow_px, dt_hours=sample.params.dt_hours)
+    sq_err = (pred_div_map - sample.gt_divergence) ** 2
+
+    center_mse = float(np.mean(sq_err[center_zone]))
+    edge_mse = float(np.mean(sq_err[edge_zone]))
+    # Hem kusursuz sıfır-hata akışta (pay ve payda ~0) sahte tetiklemeyi önlemek için 1e-6 tabanı kullanılır
+    ratio = (center_mse + 1e-6) / (edge_mse + 1e-6)
+
+    gt_mag = np.hypot(sample.gt_flow_px[..., 0], sample.gt_flow_px[..., 1])
+    moving_center = center_zone & (gt_mag > 0.10)
+    if np.count_nonzero(moving_center) > 0:
+        zero_vel_ratio = float(np.mean(flow_mag[moving_center] < 0.05 * gt_mag[moving_center]))
+    else:
+        zero_vel_ratio = 0.0
+
+    triggered = bool(ratio > ratio_trigger_threshold or zero_vel_ratio > 0.25)
+    return R01Diagnostics(
+        center_div_mse=center_mse,
+        edge_div_mse=edge_mse,
+        center_to_edge_error_ratio=float(ratio),
+        zero_velocity_center_ratio=zero_vel_ratio,
+        soil_leakage_mean_flow_px=soil_leak,
+        r01_triggered=triggered,
     )
 
 

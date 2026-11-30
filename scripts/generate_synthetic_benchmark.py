@@ -78,8 +78,14 @@ def load_real_leaf_pool(
     if not candidates:
         raise FileNotFoundError(f"Gerçek yaprak görüntüsü bulunamadı: {real_dir}")
 
+    # Tüm bitkileri ve büyüme evrelerini dengeli örneklemek için aday havuzunda eşit adımlı gezin
+    stride = max(1, len(candidates) // (max_sources * 2))
+    sampled_candidates = candidates[::stride]
+
     pool: list[tuple[str, np.ndarray, np.ndarray]] = []
-    for img_path in candidates[:max_sources]:
+    for img_path in sampled_candidates:
+        if len(pool) >= max_sources:
+            break
         bgr = safe_imread(img_path, cv2.IMREAD_COLOR)
         rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
 
@@ -102,7 +108,9 @@ def load_real_leaf_pool(
             rgb = cv2.resize(rgb, (tw, th), interpolation=cv2.INTER_AREA)
             mask = (cv2.resize(mask, (tw, th), interpolation=cv2.INTER_NEAREST) > 0).astype(np.uint8)
 
-        if np.count_nonzero(mask) >= 36:
+        # M01 sözleşmesindeki (%1.0) minimum bitki alanı eşiğini sağlayan gelişmiş yaprak karelerini al
+        min_required_px = max(36, int(0.015 * rgb.shape[0] * rgb.shape[1]))
+        if np.count_nonzero(mask) >= min_required_px:
             rel_id = f"{img_path.parent.name}/{img_path.name}"
             pool.append((rel_id, rgb, mask))
 
