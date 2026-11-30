@@ -87,39 +87,61 @@ def segment_plant_roi(
             return np.zeros((h, w), dtype=np.uint8)
 
         score_u8 = np.clip((score - s_min) / (s_max - s_min) * 255.0, 0, 255).astype(np.uint8)
-        score_u8 = cv2.GaussianBlur(score_u8, (5, 5), 0)
+        score_u8 = cv2.GaussianBlur(score_u8, (3, 3), 0)
         otsu_thr, binary = cv2.threshold(score_u8, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
-        # Fiziksel yeşil doğrulaması (tamamen kahverengi toprakta Otsu'nun yarıyı seçmesini önler)
-        physically_green = (g > r * 1.04) & (g > b * 1.04) & (g > 20.0)
-        if otsu_thr < 40:
+        # Fiziksel klorofil doğrulaması:
+        # 1) Tamamen kahverengi toprakta Otsu'nun yarıyı seçmesini önler (G > R, G > B).
+        # 2) Koyu siyah/gri plastikteki düşük doygunluklu sensör gürültüsünü (ör. RGB=[34,38,36]) eler.
+        max_rgb = np.maximum(np.maximum(r, g), b)
+        min_rgb = np.minimum(np.minimum(r, g), b)
+        hsv_sat = (max_rgb - min_rgb) / (max_rgb + 1e-6)
+        raw_exg = 2.0 * g - r - b
+        physically_green = (g > r * 1.04) & (g > b * 1.08) & (g > 24.0) & (hsv_sat >= 0.15) & (raw_exg >= 14.0)
+        if otsu_thr < 35:
             binary = np.zeros_like(binary)
         binary = np.where((binary > 0) & physically_green, 255, 0).astype(np.uint8)
 
-    # Morfolojik temizlik (küçük delikleri kapat, ince gürültüyü aç)
-    k_open = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
-    k_close = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
-    binary = cv2.morphologyEx(binary, cv2.MORPH_OPEN, k_open, iterations=1)
+    # Morfolojik temizlik (ince tuz-biber gürültüsünü temizle, küçük damar/petiyol boşluklarını kapat)
+    if min(h, w) >= 240:
+        k_open = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
+        binary = cv2.morphologyEx(binary, cv2.MORPH_OPEN, k_open, iterations=1)
+    k_close = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
     binary = cv2.morphologyEx(binary, cv2.MORPH_CLOSE, k_close, iterations=1)
 
-    # Tip-2 Yosunlaşma Filtresi: Bağlı bileşen analizi + rozet merkezine Öklid mesafesi kısıtı
+    # Tip-2 Yosunlaşma & Komşu Bitki/Hortum Filtresi:
+    # Bağlı bileşen analizi + ROI merkezine ağırlıklı rozet çıpası + Öklid mesafesi kısıtı
     num_labels, labels, stats, centroids = cv2.connectedComponentsWithStats(binary, connectivity=8)
     if num_labels <= 1:
         return np.zeros((h, w), dtype=np.uint8)
 
     min_dim = float(min(h, w))
-    areas = stats[1:, cv2.CC_STAT_AREA]
-    largest_idx = int(np.argmax(areas)) + 1
+    # Genç fidelerde (ör. ~250 px) kenardaki yabancı cismin ana rozet sanılmasını önlemek için merkez ağırlıklı skor
+    img_center = np.array([w * 0.5, h * 0.5], dtype=np.float64)
+    sigma_center = 0.35 * min_dim
+    anchor_scores = []
+    for lbl in range(1, num_labels):
+        area_lbl = float(stats[lbl, cv2.CC_STAT_AREA])
+        d_img = float(np.linalg.norm(centroids[lbl] - img_center))
+        weight = np.exp(-(d_img**2) / (2.0 * sigma_center**2 + 1e-6))
+        anchor_scores.append(area_lbl * (0.15 + 0.85 * weight))
+
+    largest_idx = int(np.argmax(anchor_scores)) + 1
     max_area = int(stats[largest_idx, cv2.CC_STAT_AREA])
     rosette_center = centroids[largest_idx]
 
+    # Çözünürlüğe duyarlı minimum yaprak bileşen alanı (küçük fidelerin kotiledonlarını korur, yosun beneklerini eler)
+    min_comp_px = min(cfg.min_component_area_px, max(16, int(0.0004 * h * w)))
     clean_mask = np.zeros((h, w), dtype=np.uint8)
     for lbl in range(1, num_labels):
         area = int(stats[lbl, cv2.CC_STAT_AREA])
-        if area < cfg.min_component_area_px:
+        if area < min_comp_px:
             continue
         dist_ratio = float(np.linalg.norm(centroids[lbl] - rosette_center)) / (min_dim + 1e-6)
-        # Ana rozete ait büyük yaprakları veya rozet merkezine yakın bileşenleri koru;
-        # saksı kenarındaki kopuk küçük yosun lekelerini (area < %12 max_area ve uzak) ele
+        # Görüntü dış sınırına (0 veya w-1/h-1) yapışık küçük komşu yaprak/hortum parçalarını sıkı denetle
+        x0, y0, cw, ch, _ = stats[lbl]
+        touches_border = (x0 == 0) or (y0 == 0) or (x0 + cw >= w) or (y0 + ch >= h)
+        if touches_border and lbl != largest_idx and dist_ratio > 0.36:
+            continue
         if area >= int(0.12 * max_area) or dist_ratio <= cfg.max_center_dist_ratio:
             clean_mask[labels == lbl] = 1
 

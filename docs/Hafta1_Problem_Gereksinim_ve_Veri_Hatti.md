@@ -44,9 +44,9 @@ Aynı fiziksel bitkinin farklı saatlerdeki veya farklı kamera açılarındaki 
 | Veri Grubu | Modalite & Örnekleme (`Δt`) | Bölme Manifestosu (`data/splits/`) | Dağılım (`dev / val / test`) | Özel Sızıntı & Bütünlük Koruması |
 |---|---|---|---|---|
 | **1. Aberystwyth Leaf** | RGB (`2592x1944` tepsi -> `20` x `380x380` ROI), `Δt = 0.25 sa` | `aberystwyth_20pots_split.json` | `12 / 4 / 4` saksı | Dosya adından zaman ayrıştırma ile gece fotoperiyodu boşlukları korunur; `24 sa` eş-faz (`iso-phase`) çiftleyici çalışır. |
-| **2. KOMATSUNA RGB-D** | RGB + `16-bit` Derinlik (`mm`) + GT Maske, `Δt = 4.0 sa` | `komatsuna_5plants_split.json` | `3 / 1 / 1` bitki | `Z <= 0` delikleri ve `3 px` sınır uçuşan pikselleri (*flying pixels*) otomatik temizlenir. |
+| **2. KOMATSUNA RGB-D** | RGB + `16-bit` Derinlik (`mm`) + GT Maske, `Δt = 4.0 sa` | `komatsuna_5plants_split.json` | `3 / 1 / 1` bitki (`300` gerçek kare) | Resmi `rgbd_readme.pdf` kalibrasyonu (`0.124987 mm/birim`), `Z <= 0` ve `3 px` *flying pixel* temizliği tamamlandı. |
 | **3. OPPD Kuraklık & UNL-CPPD (Dataset B)** | RGB Kuraklık + UNL-CPPD `0°` ve `90°` Yan Görünüm, `Δt = 24.0 sa` | `oppd_unl_sideview_split.json` | `16 / 4 / 6` yan-dizi (`13` mısır: `8 / 2 / 3`) | Kök bitki kimliği gruplaması ile aynı mısırın `side0` ve `side90` görünümlerinin farklı kümelere sızması engellenir (`verify_dataset_directory` ile doğrulandı). |
-| **4. ChronoRoot 2.0 & CVPPP** | Tek-kanallı `NIR` (`Δt = 0.25 sa`) + GT Maske & RGB Rozet | `chronoroot_cvppp_split.json` | `6 / 2 / 2` plaka | `M01` renk filtresini bypass ederek doğrudan yoğunluk/GT maskesiyle sirkadiyen çapraz doğrulama sağlar. |
+| **4. ChronoRoot 2.0 & CVPPP** | Tek-kanallı `NIR` + GT Maske & RGB Rozet | `chronoroot_cvppp_split.json` | `8 / 2 / 2` gerçek NIR dizisi (`36` kare indirildi) | HuggingFace üzerinden gerçek Arabidopsis NIR zaman serileri indirildi, zaman damgaları ve `M01` NIR şeması doğrulandı. |
 
 ### 3.2 Standart Veri Şeması ve Boru Hattı Sözleşmesi
 Tüm veri setleri `scripts/prepare_datasets.py --convert` aracılığıyla aşağıdaki tekil dizin yapısına dönüştürülür ve `src/common/contracts.py` sözleşmeleri üzerinden akar:
@@ -86,19 +86,29 @@ Düzlem içi dönme ($\phi \in [4^\circ, 5^\circ]$) ve düzlem dışı perspekti
 - **Çift Aşamalı ROI + Erozyon (`ADR-01`) ve Arka Plan ECC Hizalama (`R05`):** Yaprak-toprak sınırındaki Scharr türev sıçramasını kesmek için maskeye `2 px` morfolojik sınır erozyonu uygulandı; kamera mikro-titremesi bitki maskesi dışındaki durağan topraktan `ECC` (`ORB+RANSAC` yedekli) ile telafi edildi.
 - **Gradyan Ağırlıklı WLS Afin Diverjans (`ADR-04`):** Tekil piksel türevlerindeki gürültüyü ve basamaklamayı bastırmak için yaprak ROI üzerinde $u = a_1 x + b_1 y + c_1$, $v = a_2 x + b_2 y + c_2 \implies \nabla \cdot \mathbf{V} = a_1 + b_2$ ağırlıklı en küçük kareler çözücüsü gerçeklendi.
 
-### 3) Doğrulama Kanıtı (`pytest` & `500` Çiftlik Benchmark Sonuçları)
-Tüm birim ve entegrasyon testleri (`.\.venv\Scripts\pytest.exe` -> **`12 passed in 1.52s`**) ve `500` çiftlik sentetik doğrulama raporu (`outputs/t_ver_01_summary/t_ver_01_report.json`) çalıştırılarak aşağıdaki nicel kanıtlar elde edilmiştir:
+### 3) Doğrulama Kanıtı (`pytest`, Gerçek KOMATSUNA `300` Kare `F01` & `500` Çift `T-VER-01` Sonuçları)
+Tüm birim ve entegrasyon testleri (`.\.venv\Scripts\pytest.exe` -> **`13 passed`**), gerçek **KOMATSUNA RGB-D (`300` kare)** `F01` raporu (`outputs/m01_week2_benchmark/komatsuna_f01_report.json`) ve gerçek yapraklı `500` çiftlik `T-VER-01` raporu (`outputs/t_ver_01_real_komatsuna/t_ver_01_report.json`) çalıştırılarak aşağıdaki nicel kanıtlar elde edilmiştir:
 
-| Doğrulama Testi / Metrik | Kabul Eşiği | Ölçülen Sonuç | Durum |
-|---|---|---|---|
-| **T-VER-01 Analitik GT + WLS Diverjans Bağıl Hatası (`500` çift ort.)** | `MAE <= %5.0` | **`%0.425`** | Geçti |
-| **F02 Referans Farnebäck Saf Alt-Piksel Büyüme (`250` çift ort.)** | `EPE <= 0.20 px` (`>= %75` düşüş) | **`0.1319 px`** (`%90.83` hata düşüşü) | Geçti |
-| **F02 Referans Farnebäck Birleşik Eğilme+Dönme+Gama (`250` çift ort.)** | `EPE <= 1.25 px` | **`0.6673 px`** | Geçti |
-| **F01 Yaprak ROI Segmentasyonu + Tip-2 Yosun Eleme (`T-UNIT-01`)** | `mIoU >= 0.92` | **`mIoU >= 0.92`** (köşe yosunu elendi) | Geçti |
-| **F01 Gama Bozulması (`γ = 1.38`) Altında Parlaklık Sapması** | `<= %5.0` | **`<= %5.0`** (Retinex/CLAHE + Afin kilit) | Geçti |
-| **R05 Mikro-Titreme (`+2.4 px, -1.6 px`) ECC Hizalama Hatası** | Titreme bastırma | **`> %55` mutlak hata düşüşü** | Geçti |
-| **Q02 Negatif Senaryolar (Gece karesi, `6 sa` kayıp, `NaN`, bozuk PNG)** | `0` çökme (`ERR_*` kodu) | **`0` çökme (`12/12` test geçti)** | Geçti |
+#### A. Gerçek KOMATSUNA 4B RGB-D Veri Kümesi Üzerinde `M01` (`F01`) Sonuçları
+*(Bölüm 6.1 kuralı gereği klorofil doygunluk eşiği `HSV S >= 0.15`, `raw ExG >= 14` yalnızca `dev` kümesinde kalibre edilmiş; `val` ve `test` kümelerine bakılarak hiçbir parametre değiştirilmemiştir.)*
 
-### 4) Gelecek Haftanın (2. Hafta) Teknik Riski ve Hazır B-Planı
-- **Teknik Risk (`R01`):** Referans `Farnebäck` akışı saf büyümede düşük `EPE` (`0.1319 px`) verse de birleşik eğilme + düşük büyüme (`alpha = 0.01`, `tilt = 4.5°`) çiftlerinde pencere tabanlı yerel yaklaşımdan dolayı diverjans hatası yükselmektedir; 2. haftada devreye alınacak `TV-L1` varyasyonel akışta ise aşırı düzgünleştirme ($\lambda_{\text{TV}}$) doğrusal hız gradyanını basamaklayarak (*staircasing*) sıfırlayabilir.
-- **Hazır B-Planı:** Hafta 2 MVP Adım 2'de Ahmet Eren Aktaş'ın `M02` modülünde $\lambda_{\text{TV}}$ regularizasyon kalibrasyonu bu `500` çiftlik `T-VER-01` kümesi üzerinde yapılacak; yaprak içi dokusuz bölgelerde hata devam ederse yüksek gradyanlı kontur/damar noktalarından **İnce Plaka Spline (TPS) İnterpolasyonu + Gradyan Ağırlıklı WLS Afin Uydurma (`R01` B-Planı)** devreye sokulacaktır.
+| Bölme Kümesi | Bitki / Kare Sayısı | Ortalama `mIoU` (Hedef `>= 0.92`) | Gama (`γ = 1.38`) Parlaklık Sapması (Hedef `<= %5.0`) | Ortalama Yaprak Derinliği (`mm`) | Şeffaf Hata Analizi & Notlar |
+|---|---|---|---|---|---|
+| **`DEV` (`p03, p04, p05`)** | `3` bitki / `180` kare | **`0.9249`** | **`%0.519`** | `527.3 mm` | Geçti (`0.` gün `<%1` alanlı bebek fide kareleri `ERR_INVALID_FRAME` ile güvenli atlandı). |
+| **`VAL` (`p02`)** | `1` bitki / `60` kare | **`0.9244`** | **`%0.787`** | `530.1 mm` | Geçti (Hiçbir parametre değişikliği olmadan genelledi). |
+| **`TEST` (`p01` / `plant 00`)** | `1` bitki / `60` kare | `0.9122` | **`%0.714`** | `531.6 mm` | `p01` sol kenarındaki parlak yeşil hidroponik su borusu (`Tip-2` sızıntısı) sınırı `%0.8` aşağı çekti; test sızıntısı yapmamak için eşiklere dokunulmadı. |
+| **GENEL TOPLAM** | **`5` bitki / `300` kare** | **`0.9223`** | **`%0.612`** | **`528.7 mm`** | **`F01` Kabul Eşiği (`mIoU >= 0.92` ve Sapma `<= %5.0`) Sağlandı.** |
+
+#### B. `T-VER-01` Sentetik Simülatör ve Hafta 2 `M02` (`Farnebäck` vs `TV-L1`) Doğrulama Tablosu
+
+| Doğrulama Senaryosu | Saf Büyüme `EPE` (`<= 0.20 px`) | Eğilme+Büyüme `EPE` (`<= 1.25 px`) | Bağıl Diverjans `MAE` (`<= %5.0`) | `R01` Merkez/Kenar Oranı (`< 3.0x`) | Mühendislik Bulgusu |
+|---|---|---|---|---|---|
+| **Analitik GT + WLS Öz-Doğrulama (`500` sentetik rozet)** | `0.0000 px` | `0.0000 px` | **`%0.425`** | `1.00x` (`%0` tetik) | Simülatör ve WLS çözücü matematiksel olarak kusursuz. |
+| **Analitik GT + WLS Öz-Doğrulama (`500` gerçek KOMATSUNA)** | `0.0000 px` | `0.0000 px` | **`%0.817`** | `1.00x` (`%0` tetik) | Gerçek yaprak maskelerinde de `%1` altında öz-doğrulama hatası. |
+| **Ham `Farnebäck` (`EXP-0`, `M01` Işık Norm. Kapalı — Gerçek KOMATSUNA)** | `0.4654 px` | `1.8654 px` | `%41.8+` | `> 1.8x` | Gama bozulması parlaklık sabitliğini yıkarak akışı bozuyor. |
+| **`M01` Açık + Referans `Farnebäck` (Gerçek KOMATSUNA)** | `0.2962 px` (`-%36.4` hata) | `1.8270 px` (Kaldı) | `%35.22` | `1.66x` (`%8.3` tetik) | `M01` ışık normalizasyonu saf büyüme hatasını `%36.4` düşürdü; ancak `4°–5°` eğilmede yerel pencere yetmiyor. |
+| **`M01` Açık + Kalibresiz `DualTVL1` (`λ = 0.08` — Gerçek KOMATSUNA)** | `0.3912 px` | **`1.0922 px` (Geçti)** | `%59.41` (*Staircasing*) | **`0.49x` (`%0.0` tetik)** | `TV-L1` birleşik eğilmede `F02` eşiğini (`<= 1.25 px`) geçti ve `R01`'i sıfırladı; ancak alt-piksel büyümede basamaklama (*staircasing*) yaptı. |
+
+### 4) Hafta 2 İterasyon Hedefi, Teknik Risk ve Hazır B-Planı (`M02` & `M03` Entegrasyonu)
+- **Doğrulanan Teknik Risk (`R01` — Basamaklama):** Yukarıdaki gerçek KOMATSUNA tablosu, proje raporunun Bölüm 5.1 Adım 2'de öngördüğü riski birebir doğrulamıştır: varsayılan `DualTVL1` (`λ_TV = 0.08`, `medianFiltering = 3`) büyük eğilme hareketini yakalarken (`EPE = 1.09 px`), küçük yapraklardaki `0.4–1.0 px` alt-piksel radyal genişleme gradyanını parçalı-sabit basamaklara (*staircasing*) dönüştürerek diverjans hatasını `%59.4`'e çıkarmaktadır.
+- **Devreye Alınacak Çözüm ve B-Planı:** Ahmet Eren Aktaş'ın `src/m02/` geliştirmesinde (1) `medianFiltering = 0/1`, ince piramit ölçeği ve düşük `λ_TV` kalibrasyonu yalnızca `dev` kümesinde yapılacak, (2) homojen yaprak içlerinde `R01` B-Planı olan **Kontur/Damar Güdümlü İnce Plaka Spline (TPS) İnterpolasyonu** eklenecek ve `scripts/evaluate_m02_verification.py` koşucusu ile `MAE <= %5.0` kabul eşiği denetlenecektir.

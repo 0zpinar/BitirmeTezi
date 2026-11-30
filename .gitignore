@@ -24,7 +24,8 @@ outputs/
 !data/.gitkeep
 !data/splits/
 
-# IDE ve İşletim Sistemi
+# IDE, yerel referans PDF'leri ve İşletim Sistemi
+*ProjeRaporu*.pdf
 .vscode/
 .idea/
 .DS_Store

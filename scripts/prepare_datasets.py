@@ -21,6 +21,7 @@ from __future__ import annotations
 import argparse
 from dataclasses import dataclass
 from datetime import datetime
+import io
 import json
 from pathlib import Path
 import re
@@ -201,13 +202,20 @@ def convert_aberystwyth_trays(
         mask_candidates = [
             p.with_name(f"{p.stem}_mask.png"),
             p.with_name(f"{p.stem}_gt.png"),
+            Path(raw_tray_dir) / "gt" / f"{p.stem}_gt.png",
+            Path(raw_tray_dir) / "gt" / p.name,
             Path(raw_tray_dir) / "masks" / p.name,
         ]
         mask_path = next((mc for mc in mask_candidates if mc.exists()), None)
         mask_crops: dict[str, np.ndarray] | None = None
         if mask_path is not None:
-            m_gray = safe_imread(mask_path, cv2.IMREAD_GRAYSCALE)
-            mask_crops = crop_tray_to_pots(m_gray, grid=grid, tray_prefix=tray_prefix)
+            m_raw = safe_imread(mask_path, cv2.IMREAD_UNCHANGED)
+            m_bin = (
+                np.any(m_raw[..., :3] > 0, axis=2).astype(np.uint8)
+                if m_raw.ndim >= 3
+                else (m_raw > 0).astype(np.uint8)
+            )
+            mask_crops = crop_tray_to_pots(m_bin, grid=grid, tray_prefix=tray_prefix)
 
         for pid, crop in crops.items():
             pot_buffers.setdefault(pid, []).append(cv2.cvtColor(crop, cv2.COLOR_RGB2BGR))
@@ -230,9 +238,23 @@ def convert_aberystwyth_trays(
 
     plant_ids = sorted(pot_buffers.keys())
     if splits_dir is not None and len(plant_ids) >= 3:
-        manifest = create_plant_id_split(plant_ids, dataset_name="aberystwyth", seed=42)
-        save_split_manifest(manifest, Path(splits_dir) / "aberystwyth_split.json")
+        split_out = Path(splits_dir) / "aberystwyth_20pots_split.json"
+        if not split_out.exists():
+            manifest = create_plant_id_split(plant_ids, dataset_name="aberystwyth_20pots", seed=42)
+            save_split_manifest(manifest, split_out)
     return plant_ids
+
+
+# KOMATSUNA resmi rgbd_readme.pdf kalibrasyon sabitleri (Intel RealSense SR300)
+KOMATSUNA_DEPTH_SCALE_MM: float = 0.124987  # Z [mm] = 1000 * 0.000124987 * d_raw
+KOMATSUNA_ROI_BOXES: dict[str, tuple[int, int, int, int]] = {
+    # plant_aa: (x, y, width, height) — 640x480 tam derinlik karesi içindeki resmi koordinatlar
+    "00": (61, 57, 166, 190),
+    "01": (232, 128, 166, 190),
+    "02": (434, 261, 166, 190),
+    "03": (404, 67, 204, 185),
+    "04": (44, 254, 204, 185),
+}
 
 
 def convert_komatsuna_rgbd(
@@ -240,53 +262,107 @@ def convert_komatsuna_rgbd(
     output_dataset_dir: Path,
     splits_dir: Path | None = None,
 ) -> list[str]:
-    """KOMATSUNA RGB + 16-bit Depth + GT maske dosyalarını standart şemaya dönüştürür."""
-    rgb_files = sorted(Path(raw_dir).rglob("rgb_*.png"))
+    """KOMATSUNA RGB + 16-bit Depth (mm) + GT maske dosyalarını standart şemaya dönüştürür.
+
+    Hem resmi LIMU Lab arşiv yapısını (`rgbd_plant/rgb_AA_BBB_CC.png`, `rgbd_label/label_AA_BBB_CC.png`,
+    `rgbd_depth/depth_BBB_CC.png`) hem de jenerik `plant_XX/rgb_*.png` yapısını destekler.
+    """
+    raw_dir = Path(raw_dir)
+    rgb_files = sorted(raw_dir.rglob("rgb_*.png"))
     if not rgb_files:
         raise FileNotFoundError(f"KOMATSUNA rgb_*.png dosyaları bulunamadı: {raw_dir}")
 
-    plant_pattern = re.compile(r"plant[_-]?(\d+)", re.IGNORECASE)
-    grouped: dict[str, list[Path]] = {}
-    for p in rgb_files:
-        m = plant_pattern.search(str(p))
-        pid = f"komatsuna_p{int(m.group(1)):02d}" if m else "komatsuna_p01"
-        grouped.setdefault(pid, []).append(p)
+    official_re = re.compile(r"^rgb_(?P<pid>\d{2})_(?P<day>\d{3})_(?P<slot>\d{2})$", re.IGNORECASE)
+    generic_plant_re = re.compile(r"plant[_-]?(\d+)", re.IGNORECASE)
 
-    for pid, files in grouped.items():
-        files_sorted = sorted(files)
-        stems = [rf.stem for rf in files_sorted]
-        hours, iso_list = _extract_elapsed_hours_from_stems(stems, fallback_step_hours=4.0)
+    # Resmi arşivdeki etiket ve tam-kare derinlik dizinlerini indeksle
+    label_lookup: dict[str, Path] = {p.name.lower(): p for p in raw_dir.rglob("label_*.png")}
+    depth_lookup: dict[str, Path] = {p.name.lower(): p for p in raw_dir.rglob("depth_*.png")}
+    depth_lookup.update({p.name.lower(): p for p in raw_dir.rglob("d_*.png")})
+
+    grouped: dict[str, list[tuple[float, str, Path, str | None, str | None]]] = {}
+    for p in rgb_files:
+        m_off = official_re.match(p.stem)
+        if m_off:
+            aa = m_off.group("pid")
+            day = int(m_off.group("day"))
+            slot = int(m_off.group("slot"))
+            pid = f"komatsuna_p{int(aa) + 1:02d}"
+            hrs = float((day * 6 + slot) * 4.0)
+            iso_tag = f"day{day:03d}_slot{slot:02d}"
+            grouped.setdefault(pid, []).append((hrs, iso_tag, p, aa, f"{day:03d}_{slot:02d}"))
+        else:
+            m_gen = generic_plant_re.search(str(p))
+            pid = f"komatsuna_p{int(m_gen.group(1)):02d}" if m_gen else "komatsuna_p01"
+            grouped.setdefault(pid, []).append((-1.0, p.stem, p, None, None))
+
+    for pid, entries in grouped.items():
+        if entries[0][0] >= 0.0:
+            entries_sorted = sorted(entries, key=lambda item: item[0])
+            hours = [item[0] - entries_sorted[0][0] for item in entries_sorted]
+            iso_list = [item[1] for item in entries_sorted]
+        else:
+            entries_sorted = sorted(entries, key=lambda item: str(item[2]))
+            stems = [item[2].stem for item in entries_sorted]
+            hours, iso_list = _extract_elapsed_hours_from_stems(stems, fallback_step_hours=4.0)
 
         rgbs: list[np.ndarray] = []
         depths: list[np.ndarray | None] = []
         masks: list[np.ndarray | None] = []
-        for rf in files_sorted:
-            rgbs.append(safe_imread(rf, cv2.IMREAD_COLOR))
-            df = rf.with_name(rf.name.replace("rgb_", "depth_"))
-            mf = rf.with_name(rf.name.replace("rgb_", "label_"))
-            if not mf.exists():
-                mf = rf.with_name(rf.name.replace("rgb_", "mask_"))
-            depths.append(safe_imread(df, cv2.IMREAD_UNCHANGED) if df.exists() else None)
-            if mf.exists():
-                m_img = safe_imread(mf, cv2.IMREAD_GRAYSCALE)
-                masks.append(((m_img > 0).astype(np.uint8) * 255))
+
+        for _, _, rf, aa, day_slot in entries_sorted:
+            bgr = safe_imread(rf, cv2.IMREAD_COLOR)
+            rgbs.append(bgr)
+            h_crop, w_crop = bgr.shape[:2]
+
+            if aa is not None and day_slot is not None:
+                lbl_name = f"label_{aa}_{day_slot}.png"
+                lp = label_lookup.get(lbl_name)
+                if lp is not None:
+                    # Renk kodlu yaprak etiketinde [0, 0, 0] dışı her renk bir yaprak örneğidir
+                    lbl_bgr = safe_imread(lp, cv2.IMREAD_COLOR)
+                    bin_m = (np.any(lbl_bgr > 0, axis=2).astype(np.uint8)) * 255
+                    masks.append(bin_m)
+                else:
+                    masks.append(None)
+
+                dp = depth_lookup.get(f"depth_{day_slot}.png") or depth_lookup.get(f"d_{day_slot}.png")
+                if dp is not None:
+                    d_full = safe_imread(dp, cv2.IMREAD_UNCHANGED)
+                    x0, y0, bw, bh = KOMATSUNA_ROI_BOXES.get(aa, (0, 0, w_crop, h_crop))
+                    d_crop = d_full[y0 : y0 + bh, x0 : x0 + bw]
+                    if (d_crop.shape[1], d_crop.shape[0]) != (w_crop, h_crop):
+                        d_crop = cv2.resize(d_crop, (w_crop, h_crop), interpolation=cv2.INTER_NEAREST)
+                    d_mm = np.round(d_crop.astype(np.float32) * KOMATSUNA_DEPTH_SCALE_MM).astype(np.uint16)
+                    depths.append(d_mm)
+                else:
+                    depths.append(None)
             else:
-                masks.append(None)
+                df = rf.with_name(rf.name.replace("rgb_", "depth_"))
+                mf = rf.with_name(rf.name.replace("rgb_", "label_"))
+                if not mf.exists():
+                    mf = rf.with_name(rf.name.replace("rgb_", "mask_"))
+                depths.append(safe_imread(df, cv2.IMREAD_UNCHANGED) if df.exists() else None)
+                if mf.exists():
+                    m_img = safe_imread(mf, cv2.IMREAD_GRAYSCALE)
+                    masks.append(((m_img > 0).astype(np.uint8) * 255))
+                else:
+                    masks.append(None)
 
         write_standard_plant_sequence(
             plant_dir=Path(output_dataset_dir) / pid,
             rgb_frames=rgbs,
             elapsed_hours=hours,
             timestamps_iso=iso_list,
-            depth_frames=depths,
-            mask_frames=masks,
+            depth_frames=depths if any(d is not None for d in depths) else None,
+            mask_frames=masks if any(m is not None for m in masks) else None,
             condition="control",
         )
 
     plant_ids = sorted(grouped.keys())
     if splits_dir is not None and len(plant_ids) >= 3:
-        manifest = create_plant_id_split(plant_ids, dataset_name="komatsuna", seed=42)
-        save_split_manifest(manifest, Path(splits_dir) / "komatsuna_split.json")
+        manifest = create_plant_id_split(plant_ids, dataset_name="komatsuna_5plants", seed=42)
+        save_split_manifest(manifest, Path(splits_dir) / "komatsuna_5plants_split.json")
     return plant_ids
 
 
@@ -535,8 +611,9 @@ def verify_dataset_directory(
                 "plant_id": pdir.name,
                 "num_frames": len(loader.records),
                 "resolution_hw": [int(img0.shape[0]), int(img0.shape[1])],
-                "has_depth": dep0 is not None,
-                "has_gt_mask": msk0 is not None,
+                "has_depth": any(r.depth_path is not None for r in loader.records),
+                "has_gt_mask": any(r.mask_path is not None for r in loader.records),
+                "gt_mask_frames": sum(1 for r in loader.records if r.mask_path is not None),
                 "conditions": sorted(conds),
                 "median_dt_hours": round(float(np.median(dts)), 4) if dts.size > 0 else 0.0,
                 "gap_jumps_gt_2x_period": gap_count,
@@ -802,11 +879,118 @@ def main() -> int:
 
     if args.download:
         spec = DATASET_REGISTRY[args.download]
+        extract_dir = args.raw_dir / spec.key
+        extract_dir.mkdir(parents=True, exist_ok=True)
+
+        if args.download == "aberystwyth":
+            zenodo_zip_url = "https://zenodo.org/api/records/168158/files/images_and_annotations.zip/content"
+            target_entries = [
+                "images_and_annotations/PSI_Tray031/tv/PSI_Tray031_2016-01-05--18-29-16_top.png",
+                "images_and_annotations/PSI_Tray031/tv/PSI_Tray031_2016-01-05--18-43-06_top.png",
+                "images_and_annotations/PSI_Tray031/tv/PSI_Tray031_2016-01-05--19-24-46_top.png",
+                "images_and_annotations/PSI_Tray031/tv/PSI_Tray031_2016-01-05--20-20-20_top.png",
+                "images_and_annotations/PSI_Tray031/tv/PSI_Tray031_2016-01-05--20-50-09_top.png",
+                "images_and_annotations/PSI_Tray031/tv/PSI_Tray031_2016-01-06--09-12-57_top.png",
+                "images_and_annotations/PSI_Tray031/tv/PSI_Tray031_2016-01-06--20-59-27_top.png",
+                "images_and_annotations/PSI_Tray031/tv/gt/PSI_Tray031_2016-01-05--20-50-09_top_gt.png",
+                "images_and_annotations/PSI_Tray031/tv/gt/PSI_Tray031_2016-01-06--20-59-27_top_gt.png",
+            ]
+
+            class _HTTPRangeStream(io.RawIOBase):
+                def __init__(self, url: str) -> None:
+                    self.url = url
+                    req = urllib.request.Request(url, headers={"Range": "bytes=0-0", "User-Agent": "plant-kinematics-4d/0.1"})
+                    with urllib.request.urlopen(req, timeout=30) as r:
+                        self.size = int(r.headers["Content-Range"].split("/")[-1])
+                    self.pos = 0
+
+                def seekable(self) -> bool:
+                    return True
+
+                def readable(self) -> bool:
+                    return True
+
+                def seek(self, offset: int, whence: int = io.SEEK_SET) -> int:
+                    if whence == io.SEEK_SET:
+                        self.pos = offset
+                    elif whence == io.SEEK_CUR:
+                        self.pos += offset
+                    elif whence == io.SEEK_END:
+                        self.pos = self.size + offset
+                    return self.pos
+
+                def tell(self) -> int:
+                    return self.pos
+
+                def readinto(self, b: bytearray | memoryview) -> int:  # type: ignore[override]
+                    if self.pos >= self.size:
+                        return 0
+                    end = min(self.pos + len(b) - 1, self.size - 1)
+                    req = urllib.request.Request(
+                        self.url,
+                        headers={"Range": f"bytes={self.pos}-{end}", "User-Agent": "plant-kinematics-4d/0.1"},
+                    )
+                    with urllib.request.urlopen(req, timeout=60) as r:
+                        data = r.read()
+                    n = len(data)
+                    b[:n] = data
+                    self.pos += n
+                    return n
+
+            (extract_dir / "gt").mkdir(parents=True, exist_ok=True)
+            missing = [
+                e for e in target_entries
+                if not ((extract_dir / "gt" / Path(e).name) if "/gt/" in e else (extract_dir / Path(e).name)).exists()
+            ]
+            if missing:
+                print(f"[İNDİRİLİYOR] Zenodo HTTP-Range ile {len(missing)} gerçek Aberystwyth PSI_Tray031 karesi çekiliyor...")
+                with zipfile.ZipFile(io.BufferedReader(_HTTPRangeStream(zenodo_zip_url), buffer_size=524288)) as zf:
+                    for entry in missing:
+                        dest = (extract_dir / "gt" / Path(entry).name) if "/gt/" in entry else (extract_dir / Path(entry).name)
+                        dest.write_bytes(zf.read(entry))
+                        print(f"  -> Kaydedildi: {dest.name}", flush=True)
+            print(f"[TAMAM] Aberystwyth gerçek tepsi + GT maske doğrulama alt kümesi hazır: {extract_dir}")
+            return 0
+
+        if args.download == "komatsuna":
+            base_url = "https://limu.ait.kyushu-u.ac.jp/~agri/komatsuna/"
+            for arc_name in ("rgbd_plant.zip", "rgbd_label.zip", "rgbd_depth.zip"):
+                arc_path = extract_dir / arc_name
+                download_archive(base_url + arc_name, arc_path)
+                with zipfile.ZipFile(arc_path, "r") as zf:
+                    zf.extractall(extract_dir)
+            print(f"[TAMAM] KOMATSUNA RGB + GT Maske + 16-bit Depth hazır: {extract_dir}")
+            return 0
+
+        if args.download == "chronoroot_cvppp":
+            hf_api = "https://huggingface.co/api/datasets/ngaggion/ChronoRoot2"
+            hf_resolve = "https://huggingface.co/datasets/ngaggion/ChronoRoot2/resolve/main/"
+            req = urllib.request.Request(hf_api, headers={"User-Agent": "plant-kinematics-4d/0.1"})
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                meta = json.loads(resp.read().decode("utf-8"))
+            target_prefixes = (
+                "ArabidopsisDataset/HypocotylLight/rpi15_2026-08-06_10-45-00/",
+                "ArabidopsisDataset/HypocotylLight/rpi17_2026-08-06_10-45-00/",
+                "ArabidopsisDataset/HypocotylLight/rpi7_2026-08-06_10-45-00/",
+            )
+            png_entries = [
+                s["rfilename"]
+                for s in meta.get("siblings", [])
+                if s.get("rfilename", "").endswith(".png") and s.get("rfilename", "").startswith(target_prefixes)
+            ]
+            for rel_file in png_entries:
+                parts = rel_file.split("/")
+                plate_id = f"{parts[2]}_cam{parts[3]}"
+                dest_f = extract_dir / plate_id / parts[-1]
+                if not dest_f.exists():
+                    download_archive(hf_resolve + rel_file, dest_f)
+            print(f"[TAMAM] ChronoRoot 2.0 NIR dizileri indirildi ({len(png_entries)} kare): {extract_dir}")
+            return 0
+
         if not spec.direct_archive_url:
             raise CorruptInputError(f"{spec.key} için doğrudan indirme URL'si tanımlı değil: {spec.doi_or_portal}")
         archive_path = args.raw_dir / f"{spec.key}.zip"
         download_archive(spec.direct_archive_url, archive_path)
-        extract_dir = args.raw_dir / spec.key
         if zipfile.is_zipfile(archive_path):
             print(f"[AÇILIYOR] {archive_path} -> {extract_dir}")
             with zipfile.ZipFile(archive_path, "r") as zf:
