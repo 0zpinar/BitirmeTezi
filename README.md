@@ -24,25 +24,33 @@ Geliştirme/
 │   │   └── errors.py
 │   ├── m01/                        # [Ahmed Taha Özpınar] Veri Hattı, ROI, Retinex/CLAHE ve ECC Hizalama
 │   │   ├── splitter.py             # %60/%20/%20 Plant-ID Disjoint Split (Veri sızıntısı önleyici)
-│   │   ├── schema.py               # Standart şema okuyucu/yazıcı + 24sa eş-faz (iso-phase) eşleştirici
+│   │   ├── schema.py               # Standart şema okuyucu/yazıcı + 24sa eş-faz & çok-adımlı pencere
 │   │   ├── tray_cropper.py         # Aberystwyth 20-saksı kırpma + R05 ECC/ORB mikro-titreme telafisi
-│   │   └── preprocessing.py        # ExG/LAB ROI, Tip-2 yosun eleme, ADR-01 erozyon, ışık normalizasyonu
+│   │   ├── preprocessing.py        # ExG/LAB ROI, Tip-2 yosun eleme, ADR-01 erozyon, ışık normalizasyonu
+│   │   └── diagnostics.py          # Hafta 3: ADR-01 sınır ablasyonu, ADR-02 adaptif adım k ve R02 SNR
 │   ├── m02/                        # [Ahmet Eren Aktaş] Optik Akış Motoru soyut arayüzü (OpticalFlowEngineBase)
 │   ├── m03/                        # [Sinan Kabak] Kinematik Türev & Stres Analizörü arayüzü
 │   ├── m04/                        # [Sinan Kabak] Deney Raporlama & PC GUI arayüzü
-│   └── verification/               # [Ahmed Taha Özpınar] Hafta 1 MVP: T-VER-01 Sentetik Büyüme Simülatörü
-│       └── synthetic_simulator.py
+│   └── verification/               # [Ahmed Taha Özpınar] T-VER-01 Simülatörü, R01 Analizi & M02 Koşucusu
+│       ├── synthetic_simulator.py
+│       └── m02_harness.py
 ├── scripts/
 │   ├── prepare_datasets.py         # 4 benchmark grubu indirme, şema dönüştürme (--convert) ve doğrulama (--verify)
-│   └── generate_synthetic_benchmark.py  # T-VER-01 sentetik test çifti üreteci (--real-dir ve 500 çift destekli)
+│   ├── generate_synthetic_benchmark.py      # T-VER-01 sentetik test çifti üreteci (--real-dir ve 500 çift destekli)
+│   ├── evaluate_m01_real_benchmark.py       # Hafta 2: Gerçek GT maskelerde F01 (mIoU & gama sapması) doğrulayıcı
+│   ├── evaluate_m02_verification.py         # Hafta 2–3: M02 motorları için T-VER-01, R01 ve TPS kabul koşucusu
+│   └── evaluate_m01_week3_adr_proofs.py     # Hafta 3: ADR-01 (>= %40), R05 ECC ve R02 SNR kanıt deneyleri
 ├── tests/
-│   ├── test_m01_pipeline.py        # M01 birim, şema dönüştürücü, gece boşluğu ve Q02 dayanıklılık testleri
-│   └── test_t_ver_01_simulator.py  # T-VER-01 matematiksel diverjans, gerçek yaprak bükme ve M02 sözleşme testleri
+│   ├── test_m01_pipeline.py        # M01 birim, şema dönüştürücü, ADR-01/ADR-02/R02 ve Q02 dayanıklılık testleri
+│   └── test_t_ver_01_simulator.py  # T-VER-01 matematiksel diverjans, R01 tetikleyici ve M02 sözleşme testleri
 ├── data/
 │   └── splits/                     # 4 benchmark grubu için sızıntısız %60/%20/%20 Plant-ID manifestoları (JSON)
 └── docs/
     ├── Hafta1_Problem_Gereksinim_ve_Veri_Hatti.md
-    └── Trello_Hafta1_Kartlari_AhmedTahaOzpinar.md
+    ├── Hafta3_Mimari_ve_ADR_Kararlari.md
+    ├── Trello_Hafta1_Kartlari_AhmedTahaOzpinar.md
+    ├── Trello_Hafta2_Kartlari_AhmedTahaOzpinar.md
+    └── Trello_Hafta3_Kartlari_AhmedTahaOzpinar.md
 ```
 
 ---
@@ -84,6 +92,28 @@ python -m venv .venv
 
 # 500 çiftlik görüntü ve .npy GT akış haritalarını diske kaydetmek için:
 .\.venv\Scripts\python.exe scripts/generate_synthetic_benchmark.py --num-pairs 500 --out-dir C:\Datasets\synthetic_500 --save-files
+```
+
+### 5. Hafta 2: Gerçek Veri `F01` Kabul Testi ve `M02` (`T-VER-01` & `R01`) Doğrulama Koşucusu
+```powershell
+# KOMATSUNA 4B RGB-D (300 gerçek kare) indirme, dönüştürme ve F01 (dev/val/test) mIoU doğrulaması:
+.\.venv\Scripts\python.exe scripts/prepare_datasets.py --download komatsuna
+.\.venv\Scripts\python.exe scripts/prepare_datasets.py --convert komatsuna
+.\.venv\Scripts\python.exe scripts/evaluate_m01_real_benchmark.py --dataset-dir data/processed/komatsuna
+
+# Gerçek KOMATSUNA yapraklarında M02 akış motorlarını (Farnebäck / TV-L1 / R01 Kontur-TPS) sınama:
+.\.venv\Scripts\python.exe scripts/evaluate_m02_verification.py --real-dir data/processed/komatsuna --num-pairs 60 --include-tvl1 --include-r01-tps
+```
+
+### 6. Hafta 3: Gerçek Aberystwyth Tepsi Kırpma, `ADR-01` (`>= %40`), `R05` ECC ve `R02` `SNR` Kanıtları
+```powershell
+# Zenodo HTTP-Range ile gerçek PSI_Tray031 tepsi + RGBA GT maske alt kümesini indirip 20 saksıya kırpma:
+.\.venv\Scripts\python.exe scripts/prepare_datasets.py --download aberystwyth
+.\.venv\Scripts\python.exe scripts/prepare_datasets.py --convert aberystwyth
+.\.venv\Scripts\python.exe scripts/evaluate_m01_real_benchmark.py --dataset-dir data/processed/aberystwyth --split-manifest data/splits/aberystwyth_20pots_split.json --expected-dt 0.25 --out-report outputs/m01_week3_adr/aberystwyth_f01_report.json
+
+# ADR-01 sınır ablasyonu, R05 ECC titreme bastırma ve R02/ADR-02 SNR kanıt raporu:
+.\.venv\Scripts\python.exe scripts/evaluate_m01_week3_adr_proofs.py
 ```
 
 ---

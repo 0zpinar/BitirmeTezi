@@ -14,15 +14,15 @@ import numpy as np
 
 @dataclass(slots=True)
 class TrayGridSpec:
-    """Çoklu-saksı tepsi ızgara tanımı (Aberystwyth varsayılanı: 4 satır x 5 sütun = 20 saksı)."""
+    """Çoklu-saksı tepsi ızgara tanımı (Aberystwyth PSI_Tray kalibrasyonu: 4 satır x 5 sütun = 20 saksı)."""
 
     rows: int = 4
     cols: int = 5
     roi_size: tuple[int, int] = (380, 380)  # (width, height)
-    margin_top: int = 40
-    margin_bottom: int = 40
-    margin_left: int = 60
-    margin_right: int = 60
+    margin_top: int = 80
+    margin_bottom: int = 60
+    margin_left: int = 168
+    margin_right: int = 160
 
 
 def crop_tray_to_pots(
@@ -100,12 +100,21 @@ def align_background_subpixel(
 
     bg_mask: np.ndarray | None = None
     if plant_mask_moving is not None:
-        bg = (plant_mask_moving == 0).astype(np.uint8) * 255
-        if np.count_nonzero(bg) > int(0.15 * h * w):
+        k_dil = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (11, 11))
+        dilated_plant = cv2.dilate((plant_mask_moving > 0).astype(np.uint8), k_dil, iterations=1)
+        bg = (dilated_plant == 0).astype(np.uint8) * 255
+        # Görüntü dış kenarındaki sınır yansıması artefaktlarını ECC maskesinden çıkar
+        b_pad = min(8, h // 12, w // 12)
+        if b_pad > 0:
+            bg[:b_pad, :] = 0
+            bg[-b_pad:, :] = 0
+            bg[:, :b_pad] = 0
+            bg[:, -b_pad:] = 0
+        if np.count_nonzero(bg) > int(0.12 * h * w):
             bg_mask = bg
 
     warp_2x3 = np.eye(2, 3, dtype=np.float32)
-    criteria = (cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_COUNT, 80, 1e-5)
+    criteria = (cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_COUNT, 100, 1e-6)
 
     try:
         cc, candidate = cv2.findTransformECC(
