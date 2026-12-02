@@ -53,3 +53,54 @@ def compute_curl(flow_px: np.ndarray, dt_hours: float = 1.0, sigma: float = 0.0)
     dv_dx = np.gradient(v, axis=1)   # v'nin sağa doğru değişimi
     du_dy = np.gradient(u, axis=0)   # u'nun aşağı doğru değişimi
     return ((dv_dx - du_dy) / dt_hours).astype(np.float32)
+
+
+
+def compute_boundary_flux(flow_px: np.ndarray, mask: np.ndarray, dt_hours: float = 1.0, sigma: float = 0.0) -> float:
+    """Green teoreminin sağ tarafı: yaprak sınırından dışarı çıkan net akış [piksel^2 / saat].
+
+    Yaprağın her kenar parçasında, oku dışarı doğru bileşeni kadar sayar (dışarı +, içeri -).
+    Kenar parçasındaki ok, içerideki ve dışarıdaki komşu pikselin ortalaması alınarak bulunur.
+    Not: Maske görüntünün en kenarına değmemeli (orada dış komşu piksel yok).
+    """
+    if dt_hours <= 0:
+        raise ValueError("dt_hours pozitif olmalı")
+    u, v = _split_flow(flow_px, sigma)
+    m = np.asarray(mask) > 0
+    if m.shape != u.shape:
+        raise ValueError(f"mask boyutu {m.shape}, ok haritası boyutu {u.shape} ile uyuşmuyor")
+
+    u_yuz = (u[:, :-1] + u[:, 1:]) / 2      # yan yana iki piksel arasındaki dikey kenardaki yatay ok
+    v_yuz = (v[:-1, :] + v[1:, :]) / 2      # alt alta iki piksel arasındaki yatay kenardaki dikey ok
+
+    akis = 0.0
+    akis += u_yuz[m[:, :-1] & ~m[:, 1:]].sum()   # içeride, sağ komşusu dışarıda: sağa giden ok dışarı çıkar
+    akis -= u_yuz[~m[:, :-1] & m[:, 1:]].sum()   # içeride, sol komşusu dışarıda: sola giden ok dışarı çıkar
+    akis += v_yuz[m[:-1, :] & ~m[1:, :]].sum()   # içeride, alt komşusu dışarıda: aşağı giden ok dışarı çıkar
+    akis -= v_yuz[~m[:-1, :] & m[1:, :]].sum()   # içeride, üst komşusu dışarıda: yukarı giden ok dışarı çıkar
+    return float(akis / dt_hours)
+
+
+def green_check(flow_px: np.ndarray, mask: np.ndarray, dt_hours: float = 1.0, sigma: float = 0.0) -> dict[str, float]:
+    """Green teoremi kontrolü: içerideki toplam büyüme == sınırdan dışarı çıkan akış.
+
+    Dönüş:
+        alan_integrali: yaprak içindeki diverjansların toplamı
+        sinir_akisi:    yaprak sınırından dışarı çıkan net akış
+        uyum:           1 = tam uyum (Rapor hedefi: >= 0,95)
+        buyume_hizi_sinirdan: sınır akışı / yaprak alanı (iç kısma hiç bakmadan büyüme hızı, R01 C planı)
+    """
+    m = np.asarray(mask) > 0
+    alan = int(m.sum())
+    if alan == 0:
+        raise ValueError("mask boş: yaprak pikseli yok")
+    alan_integrali = float(compute_divergence(flow_px, dt_hours, sigma)[m].sum())
+    sinir_akisi = compute_boundary_flux(flow_px, m, dt_hours, sigma)
+    olcek = max(abs(alan_integrali), abs(sinir_akisi), 1e-6 * alan)   # ikisi de ~0 ise bölme hatası olmasın
+    uyum = 1.0 - abs(alan_integrali - sinir_akisi) / olcek
+    return {
+        "alan_integrali": alan_integrali,
+        "sinir_akisi": sinir_akisi,
+        "uyum": float(uyum),
+        "buyume_hizi_sinirdan": sinir_akisi / alan,
+    }
