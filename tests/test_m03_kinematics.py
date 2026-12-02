@@ -56,3 +56,31 @@ def test_hatali_girdide_anlasilir_hata_verir():
         compute_divergence(np.zeros((H, W)))                # HxWx2 değil
     with pytest.raises(ValueError):
         compute_divergence(np.zeros((H, W, 2)), dt_hours=0) # geçersiz süre
+
+
+
+IC = (slice(12, -12), slice(12, -12))   # görüntü kenarından 12 px içerisi (yumuşatma kenarı etkiler)
+
+
+@pytest.mark.parametrize("sigma", [1, 2, 4])
+def test_yumusatma_dogrusal_buyumeyi_bozmaz(sigma):
+    a = 0.025                                               # gürültüsüz %2,5 büyüme
+    flow = ok_haritasi(a * (x - cx), a * (y - cy))
+    assert np.isclose(compute_divergence(flow, sigma=sigma)[IC].mean(), 2 * a, rtol=1e-3)
+
+
+def test_yumusatma_gurultuyu_azaltir():
+    a = 0.025
+    rng = np.random.default_rng(42)                         # her çalıştırmada aynı gürültü
+    gurultu = rng.normal(0.0, 0.05, size=(H, W, 2))         # optik akış titremesi (~0,05 px)
+    flow = ok_haritasi(a * (x - cx), a * (y - cy)) + gurultu
+    ham = compute_divergence(flow)[IC]
+    yumusak = compute_divergence(flow, sigma=2)[IC]
+    assert yumusak.std() < ham.std() / 2                    # gürültü en az yarıya iner
+    assert np.isclose(yumusak.mean(), 2 * a, rtol=0.05)     # ortalama doğru kalır
+
+
+def test_negatif_sigma_hata_verir():
+    with pytest.raises(ValueError):
+        compute_divergence(np.zeros((H, W, 2)), sigma=-1)
+        
