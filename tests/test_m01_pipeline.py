@@ -328,3 +328,40 @@ def test_week3_adr01_boundary_ablation_and_adr02_r02_adaptive_stride(tmp_path: P
     assert adr01.passed_adr01_40pct_criterion, (
         f"ADR-01 sınır hatası düşüşü %40 altında kaldı: %{adr01.boundary_error_reduction_pct:.2f}"
     )
+
+
+def test_week4_adr03_depth_anchoring_and_transparent_timeseries_runner(tmp_path: Path) -> None:
+    """Hafta 4: ADR-03 arka plan derinlik çıpalama, z0 kalibrasyonu ve şeffaf 10-günlük seri yürütücü."""
+    from m01.depth_anchoring import anchor_relative_depth_to_background, run_m01_timeseries
+
+    rgb, mask = create_synthetic_rosette_base(240, 240, seed=81)
+    rng = np.random.default_rng(81)
+    depth_ref = np.where(mask > 0, 515.0, 565.0).astype(np.float32)
+    depth_ref += rng.normal(0.0, 0.8, size=depth_ref.shape).astype(np.float32)
+
+    # 1. Yapay monoküler ölçek + ofset kayması (Z_bozuk = 1.40 * Z + 38 mm) -> ADR-03 çıpalaması
+    drifted = depth_ref * 1.40 + 38.0
+    anc = anchor_relative_depth_to_background(depth_ref, drifted, mask, mask)
+    assert anc.bg_rmse_before > 200.0
+    assert anc.bg_rmse_after < 1.5, f"ADR-03 arka plan derinlik çıpalaması yetersiz: {anc.bg_rmse_after:.3f} mm"
+
+    # 2. Şeffaf zaman serisi koşucusu: 0. kare sadece toprak (<%1 alan -> skipped), 1. ve 2. kare geçerli bitki
+    soil_only_bgr = np.full((240, 240, 3), 75, dtype=np.uint8)
+    valid_bgr = cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
+    dep_u16 = depth_ref.astype(np.uint16)
+
+    seq_dir = tmp_path / "komatsuna_mock_p01"
+    write_standard_plant_sequence(
+        seq_dir,
+        rgb_frames=[soil_only_bgr, valid_bgr, valid_bgr],
+        elapsed_hours=[0.0, 4.0, 8.0],
+        depth_frames=[dep_u16, dep_u16, dep_u16],
+    )
+    loader = PlantSequenceLoader(seq_dir, dataset_name="komatsuna", expected_period_hours=4.0, modality="RGB-D")
+    res = run_m01_timeseries(loader, M01Preprocessor(M01Config(enable_alignment=False, depth_border_erosion_px=2)))
+
+    assert len(res.skipped_steps) == 1
+    assert res.skipped_steps[0].error_code == ERR_INVALID_FRAME
+    assert len(res.valid_outputs) == 1
+    assert np.isclose(res.reference_z0_mm, 515.0, atol=3.0)
+    assert np.isclose(res.valid_outputs[0][1].diagnostics["sequence_z0_mm"], res.reference_z0_mm)

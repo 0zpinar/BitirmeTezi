@@ -19,6 +19,7 @@ import numpy as np
 
 from common.contracts import M01Output, Modality, RawFramePair
 from common.errors import InvalidFrameError
+from m01.depth_anchoring import anchor_relative_depth_to_background, estimate_reference_z0_mm
 from m01.tray_cropper import align_background_subpixel
 
 
@@ -36,6 +37,8 @@ class M01Config:
     max_center_dist_ratio: float = 0.46      # Tip-2: Rozet merkezinden aşırı uzak lekeleri eleme
     enable_alignment: bool = True            # R05: Mikro-titreme hizalaması
     clahe_clip_limit: float = 1.8            # Sınır-korumalı CLAHE kontrast sınırı
+    default_z0_mm: float = 530.0             # ADR-03: Varsayılan kamera-bitki mesafesi [mm]
+    anchor_relative_depth: bool = False      # ADR-03: Göreli/kaymalı derinliği arka plana çıpala
 
 
 def _inpaint_specular_highlights(rgb_uint8: np.ndarray, threshold: int = 250) -> np.ndarray:
@@ -401,10 +404,36 @@ class M01Preprocessor:
             if pair.depth_t is not None
             else None
         )
-        depth_t1_clean = (
-            clean_depth_map(pair.depth_t1, (h, w), mask_t1, self.config.depth_border_erosion_px)
-            if pair.depth_t1 is not None
-            else None
+        if pair.depth_t1 is not None:
+            raw_dep1 = pair.depth_t1.astype(np.float32)
+            if raw_dep1.shape[:2] != (h, w):
+                raw_dep1 = cv2.resize(raw_dep1, (w, h), interpolation=cv2.INTER_NEAREST)
+            # R05: RGB görüntüsü ECC/ORB ile hizalandıysa derinlik haritasını da aynı matrisle hizala
+            if self.config.enable_alignment and not np.allclose(warp_mat, np.eye(2, 3, dtype=np.float32), atol=1e-4):
+                raw_dep1 = cv2.warpAffine(
+                    raw_dep1,
+                    warp_mat,
+                    (w, h),
+                    flags=cv2.INTER_NEAREST | cv2.WARP_INVERSE_MAP,
+                    borderMode=cv2.BORDER_CONSTANT,
+                    borderValue=0.0,
+                )
+            depth_t1_clean: np.ndarray | None = clean_depth_map(
+                raw_dep1, (h, w), mask_t1, self.config.depth_border_erosion_px
+            )
+        else:
+            depth_t1_clean = None
+
+        depth_scale = 1.0
+        depth_offset = 0.0
+        if self.config.anchor_relative_depth and depth_t_clean is not None and depth_t1_clean is not None:
+            anc = anchor_relative_depth_to_background(depth_t_clean, depth_t1_clean, mask_t, mask_t1)
+            depth_t1_clean = anc.anchored_depth
+            depth_scale = anc.scale_s
+            depth_offset = anc.offset_d
+
+        z0_mm, valid_depth_ratio_t = estimate_reference_z0_mm(
+            depth_t_clean, mask_t, default_z0_mm=self.config.default_z0_mm
         )
 
         return M01Output(
@@ -427,5 +456,9 @@ class M01Preprocessor:
                 "plant_area_ratio_t1": area_ratio_t1,
                 "alignment_score": cc_score,
                 "brightness_dev_pct": compute_brightness_deviation_pct(norm_t, norm_t1, mask_t),
+                "z0_mm": z0_mm,
+                "valid_depth_ratio_t": valid_depth_ratio_t,
+                "depth_anchor_scale": depth_scale,
+                "depth_anchor_offset": depth_offset,
             },
         )

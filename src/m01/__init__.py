@@ -1,5 +1,13 @@
 """M01: Veri Hattı, Kalibrasyon, ROI İzolasyonu ve Aydınlatma Normalizasyonu paketi."""
 
+from m01.depth_anchoring import (
+    DepthAnchorResult,
+    SequenceM01RunResult,
+    SkippedStepRecord,
+    anchor_relative_depth_to_background,
+    estimate_reference_z0_mm,
+    run_m01_timeseries,
+)
 from m01.diagnostics import (
     ADR01BoundaryComparison,
     MotionSNRResult,
@@ -39,14 +47,18 @@ from m01.tray_cropper import (
 
 __all__ = [
     "ADR01BoundaryComparison",
+    "DepthAnchorResult",
     "FrameRecord",
     "M01Config",
     "M01Preprocessor",
     "MotionSNRResult",
     "PlantSequenceLoader",
     "PlantSplitManifest",
+    "SequenceM01RunResult",
+    "SkippedStepRecord",
     "TrayGridSpec",
     "align_background_subpixel",
+    "anchor_relative_depth_to_background",
     "clean_depth_map",
     "compensate_global_background_motion",
     "compute_brightness_deviation_pct",
@@ -54,10 +66,12 @@ __all__ = [
     "compute_motion_snr",
     "create_plant_id_split",
     "crop_tray_to_pots",
+    "estimate_reference_z0_mm",
     "evaluate_adr01_boundary_ablation",
     "load_split_manifest",
     "normalize_illumination_pair",
     "parse_timestamp_to_hours",
+    "run_m01_timeseries",
     "safe_imread",
     "safe_imwrite",
     "save_split_manifest",

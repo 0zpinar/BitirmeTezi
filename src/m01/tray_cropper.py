@@ -161,7 +161,8 @@ def align_background_subpixel(
                         borderMode=cv2.BORDER_REFLECT_101,
                     )
                     inlier_ratio = float(np.mean(inliers)) if inliers is not None else 0.5
-                    return aligned, mat.astype(np.float32), inlier_ratio
+                    inv_mat = cv2.invertAffineTransform(mat.astype(np.float32))
+                    return aligned, inv_mat, inlier_ratio
 
     # Hizalama gerekmiyorsa birim matris döndür
     return moving_img.copy(), warp_2x3, 1.0
