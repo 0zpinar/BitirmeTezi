@@ -27,22 +27,26 @@ Geliştirme/
 │   │   ├── schema.py               # Standart şema okuyucu/yazıcı + 24sa eş-faz & çok-adımlı pencere
 │   │   ├── tray_cropper.py         # Aberystwyth 20-saksı kırpma + R05 ECC/ORB mikro-titreme telafisi
 │   │   ├── preprocessing.py        # ExG/LAB ROI, Tip-2 yosun eleme, ADR-01 erozyon, ışık normalizasyonu
-│   │   └── diagnostics.py          # Hafta 3: ADR-01 sınır ablasyonu, ADR-02 adaptif adım k ve R02 SNR
+│   │   ├── diagnostics.py          # Hafta 3: ADR-01 sınır ablasyonu, ADR-02 adaptif adım k ve R02 SNR
+│   │   └── depth_anchoring.py      # Hafta 4: ADR-03 arka plan derinlik çıpalama, z0 ve 10-günlük seri koşucusu
 │   ├── m02/                        # [Ahmet Eren Aktaş] Optik Akış Motoru soyut arayüzü (OpticalFlowEngineBase)
-│   ├── m03/                        # [Sinan Kabak] Kinematik Türev & Stres Analizörü arayüzü
+│   ├── m03/                        # [Sinan Kabak] Kinematik Türev & Stres Analizörü (kinematics.py)
 │   ├── m04/                        # [Sinan Kabak] Deney Raporlama & PC GUI arayüzü
-│   └── verification/               # [Ahmed Taha Özpınar] T-VER-01 Simülatörü, R01 Analizi & M02 Koşucusu
+│   └── verification/               # [Ahmed Taha Özpınar] T-VER-01 Simülatörü, R01, M02 Koşucusu & 4B Doğrulama
 │       ├── synthetic_simulator.py
-│       └── m02_harness.py
+│       ├── m02_harness.py
+│       └── scene_flow_4d.py
 ├── scripts/
 │   ├── prepare_datasets.py         # 4 benchmark grubu indirme, şema dönüştürme (--convert) ve doğrulama (--verify)
 │   ├── generate_synthetic_benchmark.py      # T-VER-01 sentetik test çifti üreteci (--real-dir ve 500 çift destekli)
 │   ├── evaluate_m01_real_benchmark.py       # Hafta 2: Gerçek GT maskelerde F01 (mIoU & gama sapması) doğrulayıcı
 │   ├── evaluate_m02_verification.py         # Hafta 2–3: M02 motorları için T-VER-01, R01 ve TPS kabul koşucusu
-│   └── evaluate_m01_week3_adr_proofs.py     # Hafta 3: ADR-01 (>= %40), R05 ECC ve R02 SNR kanıt deneyleri
+│   ├── evaluate_m01_week3_adr_proofs.py     # Hafta 3: ADR-01 (>= %40), R05 ECC ve R02 SNR kanıt deneyleri
+│   └── evaluate_week4_4d_komatsuna.py       # Hafta 4: 4B Lagrangian dz + RANSAC düzlem ve 10-günlük sirkadiyen seri
 ├── tests/
-│   ├── test_m01_pipeline.py        # M01 birim, şema dönüştürücü, ADR-01/ADR-02/R02 ve Q02 dayanıklılık testleri
-│   └── test_t_ver_01_simulator.py  # T-VER-01 matematiksel diverjans, R01 tetikleyici ve M02 sözleşme testleri
+│   ├── test_m01_pipeline.py        # M01 birim, şema dönüştürücü, ADR-01/02/03 ve Q02 dayanıklılık testleri
+│   ├── test_m03_kinematics.py      # [Sinan Kabak] M03 diverjans ve curl operatör testleri
+│   └── test_t_ver_01_simulator.py  # T-VER-01 2B/4B matematiksel diverjans, R01 ve M02 sözleşme testleri
 ├── data/
 │   └── splits/                     # 4 benchmark grubu için sızıntısız %60/%20/%20 Plant-ID manifestoları (JSON)
 └── docs/
@@ -50,7 +54,8 @@ Geliştirme/
     ├── Hafta3_Mimari_ve_ADR_Kararlari.md
     ├── Trello_Hafta1_Kartlari_AhmedTahaOzpinar.md
     ├── Trello_Hafta2_Kartlari_AhmedTahaOzpinar.md
-    └── Trello_Hafta3_Kartlari_AhmedTahaOzpinar.md
+    ├── Trello_Hafta3_Kartlari_AhmedTahaOzpinar.md
+    └── Trello_Hafta4_Kartlari_AhmedTahaOzpinar.md
 ```
 
 ---
@@ -114,6 +119,12 @@ python -m venv .venv
 
 # ADR-01 sınır ablasyonu, R05 ECC titreme bastırma ve R02/ADR-02 SNR kanıt raporu:
 .\.venv\Scripts\python.exe scripts/evaluate_m01_week3_adr_proofs.py
+```
+
+### 7. Hafta 4: 4B (`RGB-D`) Lagrangian Zaman Serisi, `ADR-03` Derinlik Çıpalama ve `T-VER-01-4D` Doğrulaması
+```powershell
+# Gerçek KOMATSUNA 10 günlük (300 kare, dt=4 sa) 4B sirkadiyen büyüme serisi + T-VER-01-4D perspektif/eğim doğrulaması:
+.\.venv\Scripts\python.exe scripts/evaluate_week4_4d_komatsuna.py
 ```
 
 ---
