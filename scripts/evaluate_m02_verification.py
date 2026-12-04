@@ -234,6 +234,7 @@ def main() -> int:
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--include-tvl1", action="store_true", help="Referans DualTVL1 motorunu da karşılaştırmaya ekler.")
     parser.add_argument("--include-r01-tps", action="store_true", help="R01 B-Planı (Kontur/Damar TPS) referans motorunu karşılaştırmaya ekler.")
+    parser.add_argument("--include-merged-m02", action="store_true", help="PR #2 ile birleştirilen gerçek M02 motorlarını (FarnebackEngine & TVL1Engine) sınar.")
     parser.add_argument(
         "--out-report",
         type=Path,
@@ -248,6 +249,11 @@ def main() -> int:
         engines.append(("method_a_tvl1_raw", ReferenceTVL1M02Engine(lambda_tv=0.08)))
     if args.include_r01_tps:
         engines.append(("method_a_r01_contour_tps", ReferenceContourTPSEngine(smoothing=0.5)))
+    if args.include_merged_m02:
+        from m02.engines import FarnebackEngine, TVL1Engine
+
+        engines.append(("m02_pr2_farneback", FarnebackEngine()))
+        engines.append(("m02_pr2_tvl1", TVL1Engine()))
 
     results = []
     for label, eng in engines:

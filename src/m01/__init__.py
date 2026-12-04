@@ -21,6 +21,7 @@ from m01.preprocessing import (
     clean_depth_map,
     compute_brightness_deviation_pct,
     compute_miou,
+    neutralize_background_for_flow,
     normalize_illumination_pair,
     segment_plant_roi,
 )
@@ -69,6 +70,7 @@ __all__ = [
     "estimate_reference_z0_mm",
     "evaluate_adr01_boundary_ablation",
     "load_split_manifest",
+    "neutralize_background_for_flow",
     "normalize_illumination_pair",
     "parse_timestamp_to_hours",
     "run_m01_timeseries",

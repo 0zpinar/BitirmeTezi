@@ -368,6 +368,7 @@ def evaluate_flow_prediction(
     sample: SyntheticPairSample,
     erode_border_px: int = 3,
     use_wls_divergence: bool = True,
+    confidence_map: np.ndarray | None = None,
 ) -> VerificationMetrics:
     """T-VER-01 & F02/F03: Tahmin edilen optik akışın EPE ve Bağıl Diverjans MAE (%) başarımını ölçer."""
     eval_mask = sample.mask_t.astype(np.uint8)
@@ -395,7 +396,9 @@ def evaluate_flow_prediction(
         gray = cv2.cvtColor(sample.img_t, cv2.COLOR_RGB2GRAY).astype(np.float32)
         gx = cv2.Scharr(gray, cv2.CV_32F, 1, 0, scale=1.0 / 32.0)
         gy = cv2.Scharr(gray, cv2.CV_32F, 0, 1, scale=1.0 / 32.0)
-        grad_mag = np.hypot(gx, gy) + 1.0  # ADR-04: gradyan ağırlıklı WLS
+        grad_mag = np.hypot(gx, gy) + 1.0  # ADR-04: w = ||grad I||_2 * C(x, y)
+        if confidence_map is not None and confidence_map.shape == eval_mask.shape:
+            grad_mag = grad_mag * np.clip(confidence_map.astype(np.float32), 0.05, 1.0)
         pred_div = compute_divergence_wls_affine(
             pred_flow_px, eval_mask, weights=grad_mag, dt_hours=sample.params.dt_hours
         )

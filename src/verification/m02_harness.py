@@ -14,10 +14,11 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass
 from typing import Sequence
 
+import cv2
 import numpy as np
 
 from common.contracts import RawFramePair
-from m01.preprocessing import M01Config, M01Preprocessor
+from m01.preprocessing import M01Config, M01Preprocessor, neutralize_background_for_flow
 from m02.base import OpticalFlowEngineBase
 from verification.synthetic_simulator import (
     R01Diagnostics,
@@ -67,12 +68,14 @@ def evaluate_m02_engine_on_samples(
     samples: Sequence[SyntheticPairSample],
     preprocessor: M01Preprocessor | None = None,
     use_wls_divergence: bool = True,
+    pre_flow_roi_isolation: bool = True,
 ) -> M02AcceptanceReport:
     """Herhangi bir OpticalFlowEngineBase motorunu M01 -> M02 -> T-VER-01 hattında uçtan uca sınar."""
     if not samples:
         raise ValueError("Değerlendirilecek sentetik örnek listesi boş olamaz.")
 
     m01 = preprocessor or M01Preprocessor(M01Config(enable_alignment=False))
+    k_erode = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
 
     pure_metrics: list[VerificationMetrics] = []
     combined_metrics: list[VerificationMetrics] = []
@@ -91,14 +94,22 @@ def evaluate_m02_engine_on_samples(
             gt_mask_t1=sample.mask_t1,
         )
         m01_out = m01.process(raw_pair)
-        # Sentetik doğrulamada M01 maskesi yerine bilinen GT maskesini de koruyarak akış motorunu izole et
+        # Sentetik doğrulamada hem t hem t+1 GT maskelerini tutarlı koruyarak akış motorunu izole et
         m01_out.mask_t = sample.mask_t
+        m01_out.mask_t1 = sample.mask_t1
+        eroded = cv2.erode(sample.mask_t.astype(np.uint8), k_erode, iterations=1)
+        m01_out.eroded_mask_t = eroded if np.count_nonzero(eroded) > 0 else sample.mask_t.copy()
+        if pre_flow_roi_isolation:
+            m01_out.norm_img_t = neutralize_background_for_flow(m01_out.norm_img_t, m01_out.mask_t)
+            m01_out.norm_img_t1 = neutralize_background_for_flow(m01_out.norm_img_t1, m01_out.mask_t1)
+
         m02_out = engine.compute_flow(m01_out)
 
         ver = evaluate_flow_prediction(
             m02_out.displacement_px,
             sample,
             use_wls_divergence=use_wls_divergence,
+            confidence_map=m02_out.confidence_map,
         )
         r01 = analyze_r01_aperture_staircasing(m02_out.displacement_px, sample)
         r01_list.append(r01)

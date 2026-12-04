@@ -39,6 +39,7 @@ class M01Config:
     clahe_clip_limit: float = 1.8            # Sınır-korumalı CLAHE kontrast sınırı
     default_z0_mm: float = 530.0             # ADR-03: Varsayılan kamera-bitki mesafesi [mm]
     anchor_relative_depth: bool = False      # ADR-03: Göreli/kaymalı derinliği arka plana çıpala
+    pre_flow_roi_isolation: bool = False     # ADR-01 (S2): Akış öncesi durağan toprak dokusunu yumuşak nötrle
 
 
 def _inpaint_specular_highlights(rgb_uint8: np.ndarray, threshold: int = 250) -> np.ndarray:
@@ -299,6 +300,34 @@ def compute_miou(pred_mask: np.ndarray, gt_mask: np.ndarray) -> float:
     return 0.5 * (iou_fg + iou_bg)
 
 
+def neutralize_background_for_flow(
+    norm_img: np.ndarray,
+    plant_mask: np.ndarray,
+    feather_px: int = 5,
+) -> np.ndarray:
+    """ADR-01 (S2): Akış öncesi durağan toprak/saksı dokusunu yumuşak geçişle nötrler.
+
+    Durağan topraktaki keskin perlit/granül dokusunun yaprak sınırındaki optik akışı sıfıra
+    çekmesini önlerken, keskin sıfırlama (0 uçurumu) yerine yaprak ortalama parlaklığına
+    Gauss geçişi uygular.
+    """
+    m_u8 = (plant_mask > 0).astype(np.uint8)
+    if not np.any(m_u8):
+        return norm_img.astype(np.float32)
+
+    fg_pixels = norm_img[m_u8 > 0]
+    mean_fg = np.mean(fg_pixels, axis=0).astype(np.float32)
+
+    k_size = max(3, int(feather_px) | 1)
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k_size, k_size))
+    dilated = cv2.dilate(m_u8, kernel, iterations=1).astype(np.float32)
+    soft_alpha = cv2.GaussianBlur(dilated, (k_size, k_size), sigmaX=max(1.0, feather_px * 0.25))
+    if norm_img.ndim == 3:
+        soft_alpha = soft_alpha[..., None]
+    isolated = soft_alpha * norm_img.astype(np.float32) + (1.0 - soft_alpha) * mean_fg
+    return np.clip(isolated, 0.0, 1.0).astype(np.float32)
+
+
 def compute_brightness_deviation_pct(
     norm_ref: np.ndarray,
     norm_target: np.ndarray,
@@ -398,6 +427,10 @@ class M01Preprocessor:
             modality=pair.modality,
             clahe_clip_limit=self.config.clahe_clip_limit,
         )
+        brightness_dev_pct = compute_brightness_deviation_pct(norm_t, norm_t1, mask_t)
+        if self.config.pre_flow_roi_isolation:
+            norm_t = neutralize_background_for_flow(norm_t, mask_t)
+            norm_t1 = neutralize_background_for_flow(norm_t1, mask_t1)
 
         depth_t_clean = (
             clean_depth_map(pair.depth_t, (h, w), mask_t, self.config.depth_border_erosion_px)
@@ -455,7 +488,7 @@ class M01Preprocessor:
                 "plant_area_ratio_t": area_ratio_t,
                 "plant_area_ratio_t1": area_ratio_t1,
                 "alignment_score": cc_score,
-                "brightness_dev_pct": compute_brightness_deviation_pct(norm_t, norm_t1, mask_t),
+                "brightness_dev_pct": brightness_dev_pct,
                 "z0_mm": z0_mm,
                 "valid_depth_ratio_t": valid_depth_ratio_t,
                 "depth_anchor_scale": depth_scale,
