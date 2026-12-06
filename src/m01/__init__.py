@@ -15,6 +15,17 @@ from m01.diagnostics import (
     evaluate_adr01_boundary_ablation,
     select_adaptive_stride_k,
 )
+from m01.drought_pipeline import (
+    ColorimetricRecord,
+    SideViewDroopStep,
+    TurgorChlorosisParams,
+    compute_sideview_leaf_droop_series,
+    embed_variable_crops_on_fixed_canvas,
+    extract_colorimetric_frame,
+    extract_sequence_color_series,
+    generate_controlled_turgor_chlorosis_sequence,
+    standardize_chlorosis_series,
+)
 from m01.preprocessing import (
     M01Config,
     M01Preprocessor,
@@ -48,6 +59,7 @@ from m01.tray_cropper import (
 
 __all__ = [
     "ADR01BoundaryComparison",
+    "ColorimetricRecord",
     "DepthAnchorResult",
     "FrameRecord",
     "M01Config",
@@ -56,8 +68,10 @@ __all__ = [
     "PlantSequenceLoader",
     "PlantSplitManifest",
     "SequenceM01RunResult",
+    "SideViewDroopStep",
     "SkippedStepRecord",
     "TrayGridSpec",
+    "TurgorChlorosisParams",
     "align_background_subpixel",
     "anchor_relative_depth_to_background",
     "clean_depth_map",
@@ -65,10 +79,15 @@ __all__ = [
     "compute_brightness_deviation_pct",
     "compute_miou",
     "compute_motion_snr",
+    "compute_sideview_leaf_droop_series",
     "create_plant_id_split",
     "crop_tray_to_pots",
+    "embed_variable_crops_on_fixed_canvas",
     "estimate_reference_z0_mm",
     "evaluate_adr01_boundary_ablation",
+    "extract_colorimetric_frame",
+    "extract_sequence_color_series",
+    "generate_controlled_turgor_chlorosis_sequence",
     "load_split_manifest",
     "neutralize_background_for_flow",
     "normalize_illumination_pair",
@@ -79,5 +98,6 @@ __all__ = [
     "save_split_manifest",
     "segment_plant_roi",
     "select_adaptive_stride_k",
+    "standardize_chlorosis_series",
     "write_standard_plant_sequence",
 ]

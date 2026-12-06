@@ -21,11 +21,14 @@ from __future__ import annotations
 import argparse
 from dataclasses import dataclass
 from datetime import datetime
+import http.client
 import io
 import json
 from pathlib import Path
 import re
 import sys
+import time
+import urllib.error
 import urllib.request
 import zipfile
 
@@ -38,6 +41,7 @@ sys.path.insert(0, str(PROJECT_ROOT / "src"))
 
 from common.contracts import Modality  # noqa: E402
 from common.errors import CorruptInputError  # noqa: E402
+from m01.drought_pipeline import embed_variable_crops_on_fixed_canvas  # noqa: E402
 from m01.schema import (  # noqa: E402
     PlantSequenceLoader,
     parse_timestamp_to_hours,
@@ -86,12 +90,12 @@ DATASET_REGISTRY: dict[str, BenchmarkDatasetSpec] = {
     "oppd_unl": BenchmarkDatasetSpec(
         key="oppd_unl",
         title="OPPD Kuraklık Time-Lapse & UNL-CPPD Dataset B (Yan Görünüm)",
-        doi_or_portal="https://doi.org/10.3390/rs12081246 | https://plantvision.unl.edu/dataset",
-        direct_archive_url="https://zenodo.org/api/records/5112065/files-archive",
+        doi_or_portal="https://doi.org/10.3390/rs12081246 | https://zenodo.org/records/7501825 | https://plantvision.unl.edu/dataset",
+        direct_archive_url="https://zenodo.org/api/records/7501825/files/seedlings.zip/content",
         approx_size_gb=2.4,
         sampling_period_hours=24.0,
         modality="RGB",
-        notes="OPPD doğrudan Zenodo arşivi; UNL-CPPD (.edu.tr/yansı arşivi) için --convert oppd_unl ve --verify ile 0°/90° yan görünüm yerel doğrulaması.",
+        notes="OPPD gerçek G1 (Ideal) vs G2 (Drought) track_id zaman serileri Zenodo HTTP-Range ile indirilir; UNL-CPPD için 0°/90° yan görünüm yerel doğrulaması yapılır.",
     ),
     "chronoroot_cvppp": BenchmarkDatasetSpec(
         key="chronoroot_cvppp",
@@ -104,6 +108,64 @@ DATASET_REGISTRY: dict[str, BenchmarkDatasetSpec] = {
         notes="HuggingFace/GigaDB üzerinden indirilen 15 dk NIR sirkadiyen büyüme videoları ve CVPPP A1-A4 rozet maskeleri.",
     ),
 }
+
+
+class _HTTPRangeStream(io.RawIOBase):
+    """Uzak ZIP arşivlerinin tamamını indirmeden HTTP 206 Partial Content ile seçili girdileri okur."""
+
+    def __init__(self, url: str) -> None:
+        self.url = url
+        req = urllib.request.Request(url, headers={"Range": "bytes=0-0", "User-Agent": "plant-kinematics-4d/0.1"})
+        with urllib.request.urlopen(req, timeout=30) as r:
+            self.size = int(r.headers["Content-Range"].split("/")[-1])
+        self.pos = 0
+
+    def seekable(self) -> bool:
+        return True
+
+    def readable(self) -> bool:
+        return True
+
+    def seek(self, offset: int, whence: int = io.SEEK_SET) -> int:
+        if whence == io.SEEK_SET:
+            self.pos = offset
+        elif whence == io.SEEK_CUR:
+            self.pos += offset
+        elif whence == io.SEEK_END:
+            self.pos = self.size + offset
+        return self.pos
+
+    def tell(self) -> int:
+        return self.pos
+
+    def readinto(self, b: bytearray | memoryview) -> int:  # type: ignore[override]
+        if self.pos >= self.size:
+            return 0
+        end = min(self.pos + len(b) - 1, self.size - 1)
+        last_err: Exception | None = None
+        for attempt in range(4):
+            try:
+                req = urllib.request.Request(
+                    self.url,
+                    headers={"Range": f"bytes={self.pos}-{end}", "User-Agent": "plant-kinematics-4d/0.1"},
+                )
+                with urllib.request.urlopen(req, timeout=45) as r:
+                    data = r.read()
+                n = len(data)
+                b[:n] = data
+                self.pos += n
+                return n
+            except http.client.IncompleteRead as inc:
+                if inc.partial:
+                    n = len(inc.partial)
+                    b[:n] = inc.partial
+                    self.pos += n
+                    return n
+                last_err = inc
+            except (urllib.error.URLError, TimeoutError, ConnectionResetError) as net_err:
+                last_err = net_err
+            time.sleep(0.4 * (attempt + 1))
+        raise CorruptInputError(f"HTTP-Range okuma hatası ({self.url}): {last_err}")
 
 
 def download_archive(url: str, dest_path: Path) -> Path:
@@ -378,11 +440,80 @@ def convert_oppd_unl_drought(
         raw_dir/{plant_or_track_dir}/  (ör. plant_01_drought, maize_03_side0, maize_03_side90)
             *.png veya *.jpg görüntüleri (+ opsiyonel *_mask.png / masks/ alt klasörü)
     Fiziksel bitki kimliği (ör. 'maize_03') korunarak 0° ve 90° yan görünümlerin farklı
-    split kümelerine sızması engellenir.
+    split kümelerine sızması engellenir. Ayrıca Zenodo OPPD (7501825) 'annotations.json' mevcutsa
+    G1 (Ideal -> control) ve G2 (Drought -> drought) takipli bitki kutularını 1:1 sabit ölçekli
+    toprak tuvaline gömerek standart M01 şemasına dönüştürür.
     """
     raw_dir = Path(raw_dir)
     if not raw_dir.exists():
         raise FileNotFoundError(f"OPPD / UNL-CPPD dizini bulunamadı: {raw_dir}")
+
+    ann_candidates = [raw_dir / "annotations.json", raw_dir / "data" / "annotations.json"]
+    ann_file = next((p for p in ann_candidates if p.exists()), None)
+    if ann_file is not None:
+        ann_items = json.loads(ann_file.read_text(encoding="utf-8"))
+        img_root = ann_file.parent if (ann_file.parent / "data").is_dir() is False else (ann_file.parent / "data")
+        grouped: dict[tuple[str, str], list[dict]] = {}
+        for item in ann_items:
+            gc = str(item.get("growth_condition", "")).strip()
+            if gc not in {"G1", "G2"}:
+                continue
+            pid_clean = re.sub(r"[^A-Za-z0-9_-]", "", str(item.get("plant_id", "")).replace(" ", "_"))
+            grouped.setdefault((gc, pid_clean), []).append(item)
+
+        converted_oppd: list[str] = []
+        oppd_strata: dict[str, str] = {}
+        for (gc, pid_clean), rows in sorted(grouped.items()):
+            rows_sorted = sorted(rows, key=lambda r: str(r.get("date", "")))
+            # Günlük (dt ~ 24 sa) örnekleme tutarlılığı için aynı gün içindeki tekrar çekimleri (>= 14 sa aralıkla) süz
+            daily_rows: list[dict] = []
+            ref_dt: datetime | None = None
+            last_kept_h = -1e9
+            for r in rows_sorted:
+                fname = str(r["filename"])
+                fpath = img_root / fname if (img_root / fname).exists() else (raw_dir / "data" / fname)
+                if not fpath.exists():
+                    continue
+                h_val, ref_dt = parse_timestamp_to_hours(str(r["date"]), ref_dt)
+                if h_val - last_kept_h >= 14.0 or not daily_rows:
+                    r_copy = dict(r)
+                    r_copy["_path"] = fpath
+                    r_copy["_hours"] = h_val
+                    daily_rows.append(r_copy)
+                    last_kept_h = h_val
+
+            if len(daily_rows) < 4:
+                continue
+
+            raw_crops = [safe_imread(r["_path"], cv2.IMREAD_COLOR) for r in daily_rows]
+            # Kritik M01 Kuralı: Değişken boyutlu OPPD kutularını cv2.resize ile esnetmeden 1:1 sabit tuvale göm
+            embedded_bgrs = embed_variable_crops_on_fixed_canvas(raw_crops, margin_px=10, max_canvas_dim=320)
+            base_h0 = float(daily_rows[0]["_hours"])
+            elapsed_h = [round(float(r["_hours"]) - base_h0, 4) for r in daily_rows]
+            iso_ts = [str(r["date"]) for r in daily_rows]
+            cond_label = "drought" if gc == "G2" else "control"
+            short_id = f"oppd_{gc.lower()}_{pid_clean[:20]}"
+
+            write_standard_plant_sequence(
+                plant_dir=Path(output_dataset_dir) / short_id,
+                rgb_frames=embedded_bgrs,
+                elapsed_hours=elapsed_h,
+                timestamps_iso=iso_ts,
+                condition=cond_label,
+            )
+            converted_oppd.append(short_id)
+            oppd_strata[short_id] = cond_label
+
+        if converted_oppd:
+            if splits_dir is not None and len(converted_oppd) >= 3:
+                manifest_oppd = create_plant_id_split(
+                    converted_oppd,
+                    dataset_name="oppd_real_tracks",
+                    seed=42,
+                    strata=oppd_strata,
+                )
+                save_split_manifest(manifest_oppd, Path(splits_dir) / "oppd_real_tracks_split.json")
+            return sorted(converted_oppd)
 
     candidate_dirs = sorted([d for d in raw_dir.rglob("*") if d.is_dir()])
     if not candidate_dirs:
@@ -896,47 +1027,6 @@ def main() -> int:
                 "images_and_annotations/PSI_Tray031/tv/gt/PSI_Tray031_2016-01-06--20-59-27_top_gt.png",
             ]
 
-            class _HTTPRangeStream(io.RawIOBase):
-                def __init__(self, url: str) -> None:
-                    self.url = url
-                    req = urllib.request.Request(url, headers={"Range": "bytes=0-0", "User-Agent": "plant-kinematics-4d/0.1"})
-                    with urllib.request.urlopen(req, timeout=30) as r:
-                        self.size = int(r.headers["Content-Range"].split("/")[-1])
-                    self.pos = 0
-
-                def seekable(self) -> bool:
-                    return True
-
-                def readable(self) -> bool:
-                    return True
-
-                def seek(self, offset: int, whence: int = io.SEEK_SET) -> int:
-                    if whence == io.SEEK_SET:
-                        self.pos = offset
-                    elif whence == io.SEEK_CUR:
-                        self.pos += offset
-                    elif whence == io.SEEK_END:
-                        self.pos = self.size + offset
-                    return self.pos
-
-                def tell(self) -> int:
-                    return self.pos
-
-                def readinto(self, b: bytearray | memoryview) -> int:  # type: ignore[override]
-                    if self.pos >= self.size:
-                        return 0
-                    end = min(self.pos + len(b) - 1, self.size - 1)
-                    req = urllib.request.Request(
-                        self.url,
-                        headers={"Range": f"bytes={self.pos}-{end}", "User-Agent": "plant-kinematics-4d/0.1"},
-                    )
-                    with urllib.request.urlopen(req, timeout=60) as r:
-                        data = r.read()
-                    n = len(data)
-                    b[:n] = data
-                    self.pos += n
-                    return n
-
             (extract_dir / "gt").mkdir(parents=True, exist_ok=True)
             missing = [
                 e for e in target_entries
@@ -950,6 +1040,54 @@ def main() -> int:
                         dest.write_bytes(zf.read(entry))
                         print(f"  -> Kaydedildi: {dest.name}", flush=True)
             print(f"[TAMAM] Aberystwyth gerçek tepsi + GT maske doğrulama alt kümesi hazır: {extract_dir}")
+            return 0
+
+        if args.download == "oppd_unl":
+            oppd_zip_url = "https://zenodo.org/api/records/7501825/files/seedlings.zip/content"
+            data_sub = extract_dir / "data"
+            data_sub.mkdir(parents=True, exist_ok=True)
+            print("[İNDİRİLİYOR] Zenodo 7501825 (OPPD) üzerinden gerçek G1 (Ideal) ve G2 (Drought) zaman serileri çekiliyor...")
+            with zipfile.ZipFile(io.BufferedReader(_HTTPRangeStream(oppd_zip_url), buffer_size=65536)) as zf:
+                all_ann = json.loads(zf.read("data/annotations.json").decode("utf-8"))
+                by_gc_pid: dict[str, dict[str, list[dict]]] = {"G1": {}, "G2": {}}
+                for row in all_ann:
+                    gc = str(row.get("growth_condition", ""))
+                    if gc in by_gc_pid:
+                        pid = str(row.get("plant_id", "")).strip()
+                        by_gc_pid[gc].setdefault(pid, []).append(row)
+
+                selected_rows: list[dict] = []
+                for gc in ("G1", "G2"):
+                    # En uzun süreli takip edilmiş ilk 5 bitkiyi seç (toplam 10 bitki: 5 Ideal + 5 Drought -> 6/2/2 split)
+                    ranked = sorted(by_gc_pid[gc].items(), key=lambda kv: len(kv[1]), reverse=True)[:5]
+                    for _, rlist in ranked:
+                        r_sorted = sorted(rlist, key=lambda item: str(item.get("date", "")))
+                        ref_d: datetime | None = None
+                        last_h = -1e9
+                        kept_for_plant: list[dict] = []
+                        for item in r_sorted:
+                            hv, ref_d = parse_timestamp_to_hours(str(item["date"]), ref_d)
+                            if hv - last_h >= 14.0 or not kept_for_plant:
+                                kept_for_plant.append(item)
+                                last_h = hv
+                            if len(kept_for_plant) >= 10:
+                                break
+                        selected_rows.extend(kept_for_plant)
+
+                (extract_dir / "annotations.json").write_text(
+                    json.dumps(selected_rows, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+                )
+                downloaded_cnt = 0
+                for row in selected_rows:
+                    fname = str(row["filename"])
+                    dest_img = data_sub / fname
+                    if not dest_img.exists():
+                        dest_img.write_bytes(zf.read(f"data/{fname}"))
+                        downloaded_cnt += 1
+            print(
+                f"[TAMAM] OPPD gerçek G1 (Ideal) & G2 (Drought) zaman serisi alt kümesi hazır "
+                f"({len(selected_rows)} günlük kayıt, {downloaded_cnt} yeni kare): {extract_dir}"
+            )
             return 0
 
         if args.download == "komatsuna":

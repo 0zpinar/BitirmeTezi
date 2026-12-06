@@ -1,0 +1,31 @@
+{
+  "dataset_name": "oppd_real_tracks",
+  "seed": 42,
+  "ratios": [
+    0.6,
+    0.2,
+    0.2
+  ],
+  "dev": [
+    "oppd_g1_1COMF__b282f105-edc2",
+    "oppd_g1_1COMF__f2f9b772-bea7",
+    "oppd_g1_PPPDD__cca44fd3-c9b3",
+    "oppd_g2_1COMF__10845d46-e905",
+    "oppd_g2_1COMF__1769c3c9-3969",
+    "oppd_g2_1COMF__7a66bbc1-4b7f"
+  ],
+  "val": [
+    "oppd_g1_1COMF__b0380a5d-fc43",
+    "oppd_g2_1COMF__62266765-2738"
+  ],
+  "test": [
+    "oppd_g1_1COMF__52fe0d52-a6a8",
+    "oppd_g2_1COMF__c65f17ed-eade"
+  ],
+  "counts": {
+    "total": 10,
+    "dev": 6,
+    "val": 2,
+    "test": 2
+  }
+}
