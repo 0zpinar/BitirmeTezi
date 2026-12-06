@@ -186,3 +186,70 @@ def test_r01_trigger_detection_and_m02_acceptance_harness() -> None:
     report = evaluate_m02_engine_on_samples(_ReferenceDISFlowEngine(), [sample])
     assert report.num_pairs == 1
     assert report.passed_zero_soil_leakage
+
+
+def test_week4_t_ver_01_4d_perspective_and_tilt_recovery() -> None:
+    """Hafta 4 (Bölüm 1.2 & 3.2): 15° eğilme + sarkma altında 2B yanılsaması vs 4B gerçek büyüme kurtarımı."""
+    from verification.scene_flow_4d import (
+        compute_4d_kinematics_step,
+        compute_lagrangian_delta_z,
+        fit_leaf_plane_ransac,
+        generate_synthetic_4d_rgbd_pair,
+    )
+
+    rgb, mask = create_synthetic_rosette_base(300, 300, seed=52)
+    s4d = generate_synthetic_4d_rgbd_pair(
+        rgb,
+        mask,
+        true_alpha=0.025,
+        droop_dz_mm=12.0,
+        tilt_deg_t=0.0,
+        tilt_deg_t1=15.0,
+        z0_mm=520.0,
+        focal_length_px=580.0,
+        depth_noise_std_mm=1.0,
+        seed=52,
+    )
+    raw_pair = RawFramePair(
+        dataset_name="t_ver_01_4d",
+        plant_id="pot_4d",
+        img_t=s4d.img_t,
+        img_t1=s4d.img_t1,
+        timestamp_t_hours=0.0,
+        timestamp_t1_hours=1.0,
+        expected_period_hours=1.0,
+        modality="RGB-D",
+        depth_t=s4d.depth_t_mm,
+        depth_t1=s4d.depth_t1_mm,
+    )
+    m01_out = M01Preprocessor(M01Config(enable_alignment=False, depth_border_erosion_px=3)).process(raw_pair)
+    m01_out.mask_t = s4d.mask_t
+    m01_out.mask_t1 = s4d.mask_t1
+
+    # Analitik/referans hız alanıyla RANSAC düzlem + Lagrangian dz doğruluğu
+    p_t = fit_leaf_plane_ransac(m01_out.depth_t_mm, m01_out.mask_t, z0_mm=520.0, focal_length_px=580.0)
+    p_t1 = fit_leaf_plane_ransac(m01_out.depth_t1_mm, m01_out.mask_t1, z0_mm=520.0, focal_length_px=580.0)
+    assert abs(p_t1.tilt_deg - 15.0) < 1.5, f"RANSAC yaprak eğimi hatalı: {p_t1.tilt_deg:.2f}° != 15.0°"
+
+    dz_lag = compute_lagrangian_delta_z(
+        p_t, p_t1, s4d.gt_flow_2d_px, m01_out.mask_t, z0_mm=520.0, focal_length_px=580.0, mask_t1=m01_out.mask_t1
+    )
+    vel = np.zeros((*rgb.shape[:2], 3), dtype=np.float32)
+    vel[..., :2] = s4d.gt_flow_2d_px
+    m02_out = M02Output(
+        plant_id="pot_4d",
+        displacement_px=s4d.gt_flow_2d_px,
+        velocity_field=vel,
+        confidence_map=m01_out.eroded_mask_t.astype(np.float32),
+        dt_hours=1.0,
+        delta_z_lag_mm=dz_lag,
+        cos_theta_t=p_t.cos_theta,
+        cos_theta_t1=p_t1.cos_theta,
+    )
+    kin = compute_4d_kinematics_step(m01_out, m02_out, focal_length_px=580.0)
+
+    err_2d_pct = abs(kin.div_2d_per_hour - s4d.true_growth_div_per_hour) / s4d.true_growth_div_per_hour * 100.0
+    err_4d_pct = abs(kin.div_4d_true_per_hour - s4d.true_growth_div_per_hour) / s4d.true_growth_div_per_hour * 100.0
+    # 2B diverjans sahte negatif küçülme sanarak > %100 yanılırken, 4B düzeltme <= %5.0 hata ile kurtarır
+    assert kin.div_2d_per_hour < 0.0 and err_2d_pct > 100.0
+    assert err_4d_pct <= 5.0, f"4B perspektif/eğim düzeltmeli diverjans hatası > %5.0: %{err_4d_pct:.2f}"
