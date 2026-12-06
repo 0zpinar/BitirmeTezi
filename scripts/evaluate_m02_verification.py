@@ -235,6 +235,7 @@ def main() -> int:
     parser.add_argument("--include-tvl1", action="store_true", help="Referans DualTVL1 motorunu da karşılaştırmaya ekler.")
     parser.add_argument("--include-r01-tps", action="store_true", help="R01 B-Planı (Kontur/Damar TPS) referans motorunu karşılaştırmaya ekler.")
     parser.add_argument("--include-merged-m02", action="store_true", help="PR #2 ile birleştirilen gerçek M02 motorlarını (FarnebackEngine & TVL1Engine) sınar.")
+    parser.add_argument("--include-r03-dis", action="store_true", help="Hafta 6 Yöntem B / R03 B-Planı (DIS Optical Flow + varsa RAFT) motorlarını sınar.")
     parser.add_argument(
         "--out-report",
         type=Path,
@@ -254,6 +255,13 @@ def main() -> int:
 
         engines.append(("m02_pr2_farneback", FarnebackEngine()))
         engines.append(("m02_pr2_tvl1", TVL1Engine()))
+    if args.include_r03_dis:
+        from verification.week6_method_b_r03 import OptionalRAFTM02Engine, R03DisOpticalFlowEngine
+
+        engines.append(("method_b_r03_dis", R03DisOpticalFlowEngine()))
+        ok_raft, _ = OptionalRAFTM02Engine.check_availability()
+        if ok_raft:
+            engines.append(("method_b_raft_small", OptionalRAFTM02Engine()))
 
     results = []
     for label, eng in engines:
