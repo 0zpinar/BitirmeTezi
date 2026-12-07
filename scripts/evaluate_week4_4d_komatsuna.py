@@ -423,6 +423,7 @@ def run_komatsuna_10day_4d_series(dataset_dir: Path, out_dir: Path) -> dict:
             }
         )
 
+    out_dir = Path(out_dir).resolve()
     csv_path = out_dir / "komatsuna_10day_circadian_series.csv"
     out_dir.mkdir(parents=True, exist_ok=True)
     if all_csv_rows:
@@ -431,11 +432,17 @@ def run_komatsuna_10day_4d_series(dataset_dir: Path, out_dir: Path) -> dict:
             writer.writeheader()
             writer.writerows(all_csv_rows)
 
+    def _rel(p: Path) -> str:
+        try:
+            return str(p.resolve().relative_to(PROJECT_ROOT.resolve()))
+        except ValueError:
+            return str(p.resolve())
+
     return {
         "total_plants": len(plant_summaries),
         "total_valid_4d_steps": len(all_csv_rows),
-        "csv_timeseries_path": str(csv_path.relative_to(PROJECT_ROOT)),
-        "plot_png_path": str((out_dir / "komatsuna_circadian_wave.png").relative_to(PROJECT_ROOT)),
+        "csv_timeseries_path": _rel(csv_path),
+        "plot_png_path": _rel(out_dir / "komatsuna_circadian_wave.png"),
         "plants": plant_summaries,
     }
 
@@ -446,6 +453,8 @@ def main() -> int:
     parser.add_argument("--out-dir", type=Path, default=PROJECT_ROOT / "outputs" / "week4_4d_komatsuna")
     args = parser.parse_args()
 
+    args.out_dir = args.out_dir.resolve()
+    args.komatsuna_dir = args.komatsuna_dir.resolve()
     args.out_dir.mkdir(parents=True, exist_ok=True)
     ab_dir = PROJECT_ROOT / "data" / "processed" / "aberystwyth"
     if ab_dir.exists():

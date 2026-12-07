@@ -21,7 +21,10 @@ import csv
 from dataclasses import dataclass, field
 import hashlib
 import json
+import os
 from pathlib import Path
+import platform
+import sys
 import time
 from typing import Any, Literal
 
@@ -157,8 +160,11 @@ def extrapolate_flow_outside_mask(
     ext[..., 1][bg] = flow_px[..., 1][nearest_y[bg], nearest_x[bg]]
 
     if smooth_sigma > 0:
-        ext[..., 0] = gaussian_filter(ext[..., 0], sigma=smooth_sigma, mode="nearest")
-        ext[..., 1] = gaussian_filter(ext[..., 1], sigma=smooth_sigma, mode="nearest")
+        if max(mask_u8.shape[:2]) >= 768:
+            ext = cv2.GaussianBlur(ext, (0, 0), sigmaX=smooth_sigma, borderType=cv2.BORDER_REPLICATE)
+        else:
+            ext[..., 0] = gaussian_filter(ext[..., 0], sigma=smooth_sigma, mode="nearest")
+            ext[..., 1] = gaussian_filter(ext[..., 1], sigma=smooth_sigma, mode="nearest")
     return ext
 
 
@@ -383,7 +389,7 @@ class SceneFlow4DM02Adapter(OpticalFlowEngineBase):
         self,
         base_engine: OpticalFlowEngineBase | None = None,
         focal_length_px: float = 580.0,
-        max_flow_dim: int = 640,
+        max_flow_dim: int = 384,
     ) -> None:
         self.base_engine = base_engine or TVL1Engine()
         self.method_name = self.base_engine.method_name
@@ -572,9 +578,15 @@ class MVP4DKinematicsAnalyzer(KinematicAnalyzerBase):
             gx = cv2.Scharr(gray, cv2.CV_32F, 1, 0, scale=1.0 / 32.0)
             gy = cv2.Scharr(gray, cv2.CV_32F, 0, 1, scale=1.0 / 32.0)
             weights = (np.hypot(gx, gy) + 1.0) * np.clip(m02_out.confidence_map, 0.05, 1.0)
-            wls_2d = compute_divergence_wls_affine(
-                flow, eval_mask.astype(np.uint8), weights=weights, dt_hours=dt
-            )
+            if max(flow.shape[:2]) >= 768 and int(np.count_nonzero(eval_mask)) > 65536:
+                flow_sub = flow[::2, ::2] * 0.5
+                wls_2d = compute_divergence_wls_affine(
+                    flow_sub, eval_mask[::2, ::2].astype(np.uint8), weights=weights[::2, ::2], dt_hours=dt
+                )
+            else:
+                wls_2d = compute_divergence_wls_affine(
+                    flow, eval_mask.astype(np.uint8), weights=weights, dt_hours=dt
+                )
             mean_growth = float(wls_2d + persp_scalar + tilt_scalar)
         elif np.any(eval_mask):
             # R06 C-Planı: Sınır aykırılarını budayan IQR / %15-%85 Trimmed Mean-Median toplayıcı
@@ -767,9 +779,9 @@ def render_green_theorem_verification_png(
     plant_label: str,
 ) -> Path:
     """Hafta 5 MVP Görsel Çıktı 2: Alan Diverjans İntegrali vs B-Spline Sınır Akısı uyum grafiği."""
-    w_img, h_img = 980, 460
+    w_img, h_img = 980, 470
     canvas = np.full((h_img, w_img, 3), 252, dtype=np.uint8)
-    ml, mr, mt, mb = 85, 45, 70, 65
+    ml, mr, mt, mb = 85, 45, 70, 74
     pw, ph = w_img - ml - mr, h_img - mt - mb
 
     cv2.rectangle(canvas, (ml, mt), (ml + pw, mt + ph), (90, 90, 90), 1)
@@ -779,7 +791,8 @@ def render_green_theorem_verification_png(
         flux_vals = np.array([s.green_boundary_flux for s in steps], dtype=np.float64)
         agree_mean = float(np.mean([s.green_agreement_ratio for s in steps])) * 100.0
 
-        t_min, t_max = float(t_vals.min()), max(float(t_vals.max()), float(t_vals.min()) + 1.0)
+        t_min = 0.0 if (float(t_vals.min()) >= 0.0 and float(t_vals.max()) >= 48.0) else float(t_vals.min())
+        t_max = max(float(t_vals.max()), t_min + 1.0)
         both = np.concatenate([area_vals, flux_vals])
         v_min = float(min(-5.0, np.min(both) - 0.1 * (np.ptp(both) + 10.0)))
         v_max = float(max(10.0, np.max(both) + 0.1 * (np.ptp(both) + 10.0)))
@@ -801,8 +814,31 @@ def render_green_theorem_verification_png(
             cx, cy = _xy(float(t), float(vf))
             cv2.circle(canvas, (cx, cy), 3, (30, 145, 45), -1, cv2.LINE_AA)
 
+        # X ekseni saat etiketleri ve kılavuz çizgileri
+        if t_max - t_min >= 48.0:
+            x_ticks = [float(h) for h in range(int(np.ceil(t_min / 24.0)) * 24, int(t_max) + 1, 24)]
+            x_fmt = "{:.0f}h"
+        else:
+            x_ticks = [float(h) for h in np.linspace(t_min, t_max, 6)]
+            x_fmt = "{:.1f}h"
+        for xt in x_ticks:
+            tx, _ = _xy(xt, v_min)
+            cv2.line(canvas, (tx, mt + ph), (tx, mt + ph + 5), (90, 90, 90), 1)
+            lbl = x_fmt.format(xt)
+            cv2.putText(
+                canvas,
+                lbl,
+                (tx - 4 * len(lbl), mt + ph + 20),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.40,
+                (55, 55, 55),
+                1,
+                cv2.LINE_AA,
+            )
+
         for yt in np.linspace(v_min, v_max, 5):
             _, py = _xy(t_min, float(yt))
+            cv2.line(canvas, (ml - 5, py), (ml, py), (90, 90, 90), 1)
             cv2.putText(canvas, f"{yt:+.0f}", (16, py + 4), cv2.FONT_HERSHEY_SIMPLEX, 0.42, (55, 55, 55), 1, cv2.LINE_AA)
     else:
         agree_mean = 100.0
@@ -831,7 +867,7 @@ def render_green_theorem_verification_png(
     cv2.putText(
         canvas,
         "Elapsed Time [hours]",
-        (ml + pw // 2 - 70, h_img - 18),
+        (ml + pw // 2 - 70, h_img - 14),
         cv2.FONT_HERSHEY_SIMPLEX,
         0.46,
         (40, 40, 40),
@@ -1194,6 +1230,31 @@ def run_plant_mvp_sequence(
     )
 
 
+def get_hardware_summary() -> dict[str, Any]:
+    """Q01 şeffaflığı için gecikme ölçümünün alındığı donanım (CPU modeli ve çekirdek sayısı) özetini döndürür."""
+    cpu_name = ""
+    if sys.platform == "win32":
+        try:
+            import winreg
+
+            with winreg.OpenKey(
+                winreg.HKEY_LOCAL_MACHINE,
+                r"HARDWARE\DESCRIPTION\System\CentralProcessor\0",
+            ) as key:
+                val, _ = winreg.QueryValueEx(key, "ProcessorNameString")
+                cpu_name = str(val).strip()
+        except OSError:
+            cpu_name = ""
+    if not cpu_name:
+        cpu_name = (platform.processor() or platform.machine() or "unknown_cpu").strip()
+    return {
+        "cpu_model": cpu_name,
+        "logical_cores": int(os.cpu_count() or 1),
+        "os_platform": f"{platform.system()} {platform.release()}",
+        "q01_reference_spec": "Tek GPU / 8-cekirdek CPU uzerinde p95 <= 1.8 sn/cift (Rapor Bolum 3.1 Q01)",
+    }
+
+
 def benchmark_q01_hd_latency(
     base_img_t: np.ndarray,
     base_img_t1: np.ndarray,
@@ -1235,6 +1296,7 @@ def benchmark_q01_hd_latency(
 
     p95 = float(np.percentile(durations, 95))
     mean_s = float(np.mean(durations))
+    hw = get_hardware_summary()
     return {
         "resolution": [1024, 1024],
         "engine": flow_method,
@@ -1242,4 +1304,5 @@ def benchmark_q01_hd_latency(
         "mean_seconds_per_pair": round(mean_s, 4),
         "p95_seconds_per_pair": round(p95, 4),
         "passed_q01_le_1_8s": bool(p95 <= 1.80),
+        "hardware": hw,
     }

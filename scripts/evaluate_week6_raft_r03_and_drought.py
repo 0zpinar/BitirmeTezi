@@ -445,6 +445,14 @@ def render_drought_leadtime_and_sideview_png(
     return safe_imwrite(out_png, canvas)
 
 
+def _rel_or_abs(path: Path, root: Path = PROJECT_ROOT) -> str:
+    resolved = Path(path).resolve()
+    try:
+        return str(resolved.relative_to(root.resolve()))
+    except ValueError:
+        return str(resolved)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Hafta 6 Adil Akış Karşılaştırması (R03) ve Kuraklık Stres Doğrulayıcısı")
     parser.add_argument("--seed", type=int, default=42)
@@ -452,13 +460,15 @@ def main() -> int:
     parser.add_argument("--out-dir", type=Path, default=PROJECT_ROOT / "outputs" / "week6_r03_drought")
     args = parser.parse_args()
 
-    out_dir: Path = args.out_dir
+    out_dir: Path = args.out_dir.resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
 
     # 1. Ayrılmış `test` bölmesinde Yöntem A (TV-L1) vs Yöntem B / R03 (DIS + C-Planı) adil karşılaştırması
     ab_dir = PROJECT_ROOT / "data" / "processed" / "aberystwyth"
     ab_split = PROJECT_ROOT / "data" / "splits" / "aberystwyth_20pots_split.json"
     test_pool = _load_strict_test_leaf_pool(ab_dir, ab_split, seed=args.seed)
+    is_synth_pool = all(lbl.startswith("test_synth_") for lbl, _, _ in test_pool)
+    test_source_type = "synthetic_rosette_fallback" if is_synth_pool else "real_aberystwyth_test_split"
     fair_models, r03_decision = evaluate_fair_flow_models(test_pool, num_test_pairs=args.test_pairs, seed=args.seed)
 
     # 2. Gerçek KOMATSUNA `val` (p02) ve `test` (p01) bitkilerinde Kontrollü Turgor-Kloroz 4B Kuraklık Doğrulaması
@@ -559,21 +569,23 @@ def main() -> int:
         "milestone": "Alternatif Yontem (RAFT / R03 Adil Karsilastirma), Cift-Modlu Stres ve OPPD/UNL-CPPD Dogrulamasi",
         "seed": args.seed,
         "test_split_leaf_sources": len(test_pool),
+        "test_split_source_type": test_source_type,
         "r03_decision_summary": asdict(r03_decision),
         "fair_flow_model_comparison": [asdict(m) for m in fair_models],
         "controlled_4d_drought_validation_f04": drought_validations,
         "oppd_real_zenodo_macro_analysis": oppd_summary,
         "unl_cppd_sideview_r04_validation": sideview_summary,
         "visual_artifacts": {
-            "fair_comparison_png": str(comp_png.relative_to(PROJECT_ROOT)),
-            "drought_leadtime_and_sideview_png": str(drought_png.relative_to(PROJECT_ROOT)),
-            "drought_timeseries_csv": str(csv_path.relative_to(PROJECT_ROOT)),
+            "fair_comparison_png": _rel_or_abs(comp_png),
+            "drought_leadtime_and_sideview_png": _rel_or_abs(drought_png),
+            "drought_timeseries_csv": _rel_or_abs(csv_path),
         },
     }
     json_path = out_dir / "week6_r03_and_drought_report.json"
     json_path.write_text(json.dumps(report_payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
 
-    print(f"[TAMAM] Hafta 6 R03 & Kuraklık Doğrulama Raporu -> {json_path}")
+    pool_desc = "sentetik rozet yedek havuzu" if is_synth_pool else "gerçek Aberystwyth test yaprağı"
+    print(f"[TAMAM] Hafta 6 R03 & Kuraklık Doğrulama Raporu ({len(test_pool)} {pool_desc}) -> {json_path}")
     for m in fair_models:
         print(
             f"  * [{m.model_label}] Saf EPE={m.pure_epe_px.mean:.4f} px, "

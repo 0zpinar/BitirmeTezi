@@ -135,7 +135,7 @@ def segment_plant_roi(
 
     # Çözünürlüğe duyarlı minimum yaprak bileşen alanı (küçük fidelerin kotiledonlarını korur, yosun beneklerini eler)
     min_comp_px = min(cfg.min_component_area_px, max(16, int(0.0004 * h * w)))
-    clean_mask = np.zeros((h, w), dtype=np.uint8)
+    keep_lut = np.zeros(num_labels, dtype=np.uint8)
     for lbl in range(1, num_labels):
         area = int(stats[lbl, cv2.CC_STAT_AREA])
         if area < min_comp_px:
@@ -147,9 +147,9 @@ def segment_plant_roi(
         if touches_border and lbl != largest_idx and dist_ratio > 0.36:
             continue
         if area >= int(0.12 * max_area) or dist_ratio <= cfg.max_center_dist_ratio:
-            clean_mask[labels == lbl] = 1
+            keep_lut[lbl] = 1
 
-    return clean_mask
+    return keep_lut[labels]
 
 
 def normalize_illumination_pair(
@@ -170,8 +170,8 @@ def normalize_illumination_pair(
     def _retinex_luminance(lum_u8: np.ndarray) -> np.ndarray:
         lum_f = lum_u8.astype(np.float32) + 1.0
         # Çok-ölçekli aydınlatma zarfı tahmini (kenar/damar dokusunu korur, gölge gradyanını siler)
-        illum_small = cv2.GaussianBlur(lum_f, (0, 0), sigmaX=15.0)
-        illum_large = cv2.GaussianBlur(lum_f, (0, 0), sigmaX=45.0)
+        illum_small = _gaussian_illumination_envelope(lum_f, sigma=15.0)
+        illum_large = _gaussian_illumination_envelope(lum_f, sigma=45.0)
         illum = 0.5 * (illum_small + illum_large)
         refl = np.log(lum_f) - np.log(illum + 1.0)
         # Orijinal orta-frekans yapısıyla dengeli harmanlama
@@ -204,28 +204,55 @@ def normalize_illumination_pair(
     # Gama düzeltme tahmini: Arka plan yeterliyse arka plandan, değilse tüm kareden medyan gama eşitle
     anchor_t = t0_f[bg_common] if np.count_nonzero(bg_common) > 200 else t0_f.reshape(-1, 3)
     anchor_t1 = t1_f[bg_common] if np.count_nonzero(bg_common) > 200 else t1_f.reshape(-1, 3)
+    if max(img_t.shape[:2]) >= 768 and len(anchor_t) > 16384:
+        anchor_t = anchor_t[::8]
+        anchor_t1 = anchor_t1[::8]
 
     med0 = float(np.clip(np.median(anchor_t), 0.02, 0.98))
     med1 = float(np.clip(np.median(anchor_t1), 0.02, 0.98))
     gamma_est = float(np.clip(np.log(med0) / np.log(med1), 0.35, 2.85))
-    t1_gamma = np.power(np.clip(t1_f, 1e-4, 1.0), gamma_est)
+    if img_t1.dtype == np.uint8:
+        gamma_lut = np.power(np.clip(np.arange(256, dtype=np.float32) / 255.0, 1e-4, 1.0), gamma_est)
+        t1_gamma = gamma_lut[img_t1]
+    else:
+        t1_gamma = np.power(np.clip(t1_f, 1e-4, 1.0), gamma_est)
 
     # Kanal bazlı afin ışık eşitleme (kazanç + ofset)
-    for ch in range(3):
-        ref0 = t0_f[..., ch][bg_common] if np.count_nonzero(bg_common) > 200 else t0_f[..., ch].ravel()
-        ref1 = t1_gamma[..., ch][bg_common] if np.count_nonzero(bg_common) > 200 else t1_gamma[..., ch].ravel()
-        m0, s0 = float(np.mean(ref0)), float(np.std(ref0))
-        m1, s1 = float(np.mean(ref1)), float(np.std(ref1))
-        scale = float(np.clip(s0 / (s1 + eps), 0.5, 2.0)) if s1 > 1e-3 else 1.0
-        t1_gamma[..., ch] = np.clip((t1_gamma[..., ch] - m1) * scale + m0, 0.0, 1.0)
+    is_hd = max(img_t.shape[:2]) >= 768
+    if is_hd:
+        # HD (>= 768 px) karelerde kanal istatistiklerini 4x alt-örneklemli ızgaradan vektörel çıkar
+        t0_sub, t1_sub = t0_f[::4, ::4], t1_gamma[::4, ::4]
+        bg_sub = bg_common[::4, ::4]
+        fg0_sub, fg1_sub = fg_t[::4, ::4], fg_t1[::4, ::4]
+        ref0_mat = t0_sub[bg_sub] if np.count_nonzero(bg_sub) > 50 else t0_sub.reshape(-1, 3)
+        ref1_mat = t1_sub[bg_sub] if np.count_nonzero(bg_sub) > 50 else t1_sub.reshape(-1, 3)
+        m0_v = np.mean(ref0_mat, axis=0)
+        s0_v = np.std(ref0_mat, axis=0)
+        m1_v = np.mean(ref1_mat, axis=0)
+        s1_v = np.std(ref1_mat, axis=0)
+        scales = np.where(s1_v > 1e-3, np.clip(s0_v / (s1_v + eps), 0.5, 2.0), 1.0).astype(np.float32)
+        t1_gamma = np.clip((t1_gamma - m1_v.astype(np.float32)) * scales + m0_v.astype(np.float32), 0.0, 1.0)
+        if np.count_nonzero(fg0_sub) > 16 and np.count_nonzero(fg1_sub) > 16:
+            lm0 = np.mean(t0_sub[fg0_sub], axis=0)
+            lm1 = np.mean(t1_gamma[::4, ::4][fg1_sub], axis=0)
+            ratios = np.where(lm1 > 1e-3, np.clip(lm0 / (lm1 + eps), 0.75, 1.35), 1.0).astype(np.float32)
+            t1_gamma = np.clip(t1_gamma * ratios, 0.0, 1.0)
+    else:
+        for ch in range(3):
+            ref0 = t0_f[..., ch][bg_common] if np.count_nonzero(bg_common) > 200 else t0_f[..., ch].ravel()
+            ref1 = t1_gamma[..., ch][bg_common] if np.count_nonzero(bg_common) > 200 else t1_gamma[..., ch].ravel()
+            m0, s0 = float(np.mean(ref0)), float(np.std(ref0))
+            m1, s1 = float(np.mean(ref1)), float(np.std(ref1))
+            scale = float(np.clip(s0 / (s1 + eps), 0.5, 2.0)) if s1 > 1e-3 else 1.0
+            t1_gamma[..., ch] = np.clip((t1_gamma[..., ch] - m1) * scale + m0, 0.0, 1.0)
 
-        # Yaprak içi artık parlaklık sapmasını ince-ayarla (küresel pozlama farklarına karşı)
-        if np.count_nonzero(fg_t) > 50 and np.count_nonzero(fg_t1) > 50:
-            leaf_m0 = float(np.mean(t0_f[..., ch][fg_t]))
-            leaf_m1 = float(np.mean(t1_gamma[..., ch][fg_t1]))
-            if leaf_m1 > 1e-3:
-                ratio = float(np.clip(leaf_m0 / leaf_m1, 0.75, 1.35))
-                t1_gamma[..., ch] = np.clip(t1_gamma[..., ch] * ratio, 0.0, 1.0)
+            # Yaprak içi artık parlaklık sapmasını ince-ayarla (küresel pozlama farklarına karşı)
+            if np.count_nonzero(fg_t) > 50 and np.count_nonzero(fg_t1) > 50:
+                leaf_m0 = float(np.mean(t0_f[..., ch][fg_t]))
+                leaf_m1 = float(np.mean(t1_gamma[..., ch][fg_t1]))
+                if leaf_m1 > 1e-3:
+                    ratio = float(np.clip(leaf_m0 / leaf_m1, 0.75, 1.35))
+                    t1_gamma[..., ch] = np.clip(t1_gamma[..., ch] * ratio, 0.0, 1.0)
 
     # Sınır-korumalı LAB Retinex/CLAHE doku dengelemesi
     norm_t = _apply_gentle_lab_retinex(t0_f, clahe_clip_limit=clahe_clip_limit)
@@ -241,14 +268,26 @@ def normalize_illumination_pair(
     return norm_t.astype(np.float32), norm_t1.astype(np.float32)
 
 
+def _gaussian_illumination_envelope(lum_f: np.ndarray, sigma: float) -> np.ndarray:
+    """Geniş çekirdekli Retinex aydınlatma zarfını HD karelerde (>= 768 px) çok-ölçekli piramitle hızlandırır."""
+    h, w = lum_f.shape[:2]
+    if max(h, w) >= 768 and sigma >= 12.0:
+        scale = 0.25
+        sw, sh = max(16, int(round(w * scale))), max(16, int(round(h * scale)))
+        small = cv2.resize(lum_f, (sw, sh), interpolation=cv2.INTER_AREA)
+        blurred = cv2.GaussianBlur(small, (0, 0), sigmaX=sigma * scale)
+        return cv2.resize(blurred, (w, h), interpolation=cv2.INTER_LINEAR)
+    return cv2.GaussianBlur(lum_f, (0, 0), sigmaX=sigma)
+
+
 def _apply_gentle_lab_retinex(rgb_01: np.ndarray, clahe_clip_limit: float = 1.8) -> np.ndarray:
     """LAB uzayında yumuşak çok-ölçekli Retinex + CLAHE dengelenmesi."""
     u8 = np.clip(rgb_01 * 255.0, 0, 255).astype(np.uint8)
     lab = cv2.cvtColor(u8, cv2.COLOR_RGB2LAB)
     lum_f = lab[..., 0].astype(np.float32) + 1.0
     illum = 0.5 * (
-        cv2.GaussianBlur(lum_f, (0, 0), sigmaX=15.0)
-        + cv2.GaussianBlur(lum_f, (0, 0), sigmaX=45.0)
+        _gaussian_illumination_envelope(lum_f, sigma=15.0)
+        + _gaussian_illumination_envelope(lum_f, sigma=45.0)
     )
     refl = np.log(lum_f) - np.log(illum + 1.0)
     r_norm = (refl - np.mean(refl)) / (np.std(refl) + 1e-5)

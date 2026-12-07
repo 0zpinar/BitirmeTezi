@@ -37,12 +37,22 @@ from verification.mvp_pipeline import (  # noqa: E402
     MVPSequenceReport,
     benchmark_q01_hd_latency,
     compute_file_sha256,
+    get_hardware_summary,
     render_24h_isophase_circadian_curve_png,
     render_green_theorem_verification_png,
     render_mvp_kinematic_heatmap_panel,
     run_plant_mvp_sequence,
 )
 from verification.synthetic_simulator import create_synthetic_rosette_base  # noqa: E402
+
+
+def _rel_or_abs(path: Path, root: Path = PROJECT_ROOT) -> str:
+    """Göreli veya proje dışı `--out-dir` yollarında ValueError vermeden temiz yol metni üretir."""
+    resolved = Path(path).resolve()
+    try:
+        return str(resolved.relative_to(root.resolve()))
+    except ValueError:
+        return str(resolved)
 
 
 def _select_default_aberystwyth_pot(ab_root: Path) -> Path | None:
@@ -161,8 +171,10 @@ def main() -> int:
     parser.add_argument("--out-dir", type=Path, default=PROJECT_ROOT / "outputs" / "week5_mvp")
     args = parser.parse_args()
 
-    out_dir: Path = args.out_dir
+    out_dir: Path = args.out_dir.resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
+    rgbd_plant_dir: Path = args.rgbd_plant_dir.resolve()
+    rgb_arg_dir: Path | None = args.rgb_plant_dir.resolve() if args.rgb_plant_dir is not None else None
 
     # 1. PR #2 ile birleştirilen M02 motorlarının gerçek Aberystwyth yapraklarında çapraz doğrulaması
     ab_dir = PROJECT_ROOT / "data" / "processed" / "aberystwyth"
@@ -173,14 +185,14 @@ def main() -> int:
     m02_pr2_ver = {
         "num_pairs": args.ver_pairs,
         "resolution": [380, 380],
-        "source": str(real_source_dir.relative_to(PROJECT_ROOT)) if real_source_dir else "synthetic_rosette",
+        "source": _rel_or_abs(real_source_dir) if real_source_dir else "synthetic_rosette",
         "m02_farneback_engine": fb_rep.to_dict(),
         "m02_tvl1_engine": tv_rep.to_dict(),
     }
 
     # 2. Gerçek KOMATSUNA RGB-D (10 gün, dt=4 sa) ve Aberystwyth RGB (dt=15 dk + 24sa eş-faz) MVP koşusu
     rgbd_rep = run_plant_mvp_sequence(
-        plant_dir=args.rgbd_plant_dir,
+        plant_dir=rgbd_plant_dir,
         dataset_name="komatsuna",
         modality="RGB-D",
         expected_period_hours=4.0,
@@ -188,7 +200,7 @@ def main() -> int:
         seed=args.seed,
     )
 
-    rgb_pot_dir = args.rgb_plant_dir or _select_default_aberystwyth_pot(ab_dir)
+    rgb_pot_dir = rgb_arg_dir or _select_default_aberystwyth_pot(ab_dir)
     rgb_rep: MVPSequenceReport | None = None
     if rgb_pot_dir is not None and rgb_pot_dir.exists():
         rgb_rep = run_plant_mvp_sequence(
@@ -223,8 +235,8 @@ def main() -> int:
     render_24h_isophase_circadian_curve_png(rgbd_rep, rgb_rep, circadian_png)
 
     # 4. Q01 1024x1024 HD gecikme ölçümü (olgun yaprak karesi üzerinde)
-    if args.rgbd_plant_dir.exists():
-        pairs_all = list(PlantSequenceLoader(args.rgbd_plant_dir, expected_period_hours=4.0).iter_pairs())
+    if rgbd_plant_dir.exists():
+        pairs_all = list(PlantSequenceLoader(rgbd_plant_dir, expected_period_hours=4.0).iter_pairs())
         mature_pair = pairs_all[len(pairs_all) // 2]
         base_t, base_t1 = mature_pair.img_t, mature_pair.img_t1
     else:
@@ -232,12 +244,17 @@ def main() -> int:
         base_t1 = base_t.copy()
     q01_fast = benchmark_q01_hd_latency(base_t, base_t1, num_runs=5, flow_method="farneback")
     q01_tvl1 = benchmark_q01_hd_latency(base_t, base_t1, num_runs=3, flow_method="tvl1")
-    q01_perf = {"baseline_farneback_1024": q01_fast, "method_a_tvl1_1024": q01_tvl1}
+    hw_info = get_hardware_summary()
+    q01_perf = {
+        "hardware": hw_info,
+        "baseline_farneback_1024": q01_fast,
+        "method_a_tvl1_1024": q01_tvl1,
+    }
 
     visual_paths = {
-        "kinematic_heatmap_panel_png": str(heatmap_png.relative_to(PROJECT_ROOT)),
-        "green_theorem_verification_png": str(green_png.relative_to(PROJECT_ROOT)),
-        "circadian_24h_isophase_curve_png": str(circadian_png.relative_to(PROJECT_ROOT)),
+        "kinematic_heatmap_panel_png": _rel_or_abs(heatmap_png),
+        "green_theorem_verification_png": _rel_or_abs(green_png),
+        "circadian_24h_isophase_curve_png": _rel_or_abs(circadian_png),
     }
 
     # 5. F05 Tekrarlanabilirlik Doğrulaması (Sabit seed=42 ile 2 ardışık dışa aktarımda %100 aynı SHA-256)
@@ -250,7 +267,7 @@ def main() -> int:
 
     # İkinci ardışık çalışma (yeniden hesaplama + dışa aktarım)
     rgbd_rep_run2 = run_plant_mvp_sequence(
-        plant_dir=args.rgbd_plant_dir,
+        plant_dir=rgbd_plant_dir,
         dataset_name="komatsuna",
         modality="RGB-D",
         expected_period_hours=4.0,
@@ -274,9 +291,14 @@ def main() -> int:
     }
     final_json_path = reporter.export_report(payload_run2, out_dir)
 
+    ver_source_label = (
+        f"gerçek yaprak çifti ({m02_pr2_ver['source']})"
+        if real_source_dir is not None
+        else f"sentetik rozet çifti ({m02_pr2_ver['source']})"
+    )
     print(f"[TAMAM] Hafta 5 Uçtan Uca MVP Raporu -> {final_json_path}")
     print(
-        f"  1) [PR #2 M02 Çapraz Doğrulama ({args.ver_pairs} gerçek yaprak çifti)] "
+        f"  1) [PR #2 M02 Çapraz Doğrulama ({args.ver_pairs} {ver_source_label})] "
         f"TVL1Engine Saf EPE={tv_rep.pure_growth_mean_epe_px:.4f} px, "
         f"Eğilme EPE={tv_rep.combined_tilt_mean_epe_px:.4f} px, "
         f"Diverjans MAE=%{tv_rep.pure_growth_mean_div_mae_pct:.2f} (Tüm Kapılar: {tv_rep.passed_all_week2_gates})"
@@ -294,7 +316,8 @@ def main() -> int:
         )
     print(
         f"  4) [F05 Determinizm (seed={args.seed})] 2 ardışık koşu %100 özdeş: {f05_identical} "
-        f"| [Q01 1024x1024 p95] Farnebäck={q01_fast['p95_seconds_per_pair']:.3f}s, TV-L1={q01_tvl1['p95_seconds_per_pair']:.3f}s"
+        f"| [Q01 1024x1024 p95 ({hw_info['cpu_model']}, {hw_info['logical_cores']} mantıksal çekirdek)] "
+        f"Farnebäck={q01_fast['p95_seconds_per_pair']:.3f}s, TV-L1={q01_tvl1['p95_seconds_per_pair']:.3f}s"
     )
     return 0
 

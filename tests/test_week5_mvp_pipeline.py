@@ -30,6 +30,7 @@ from verification.m02_harness import evaluate_m02_engine_on_samples
 from verification.mvp_pipeline import (
     DeterministicMVPReporter,
     MVP4DKinematicsAnalyzer,
+    benchmark_q01_hd_latency,
     compute_file_sha256,
     compute_polygonal_green_boundary_flux,
     render_24h_isophase_circadian_curve_png,
@@ -236,3 +237,77 @@ def test_m03_and_m04_fail_safe_on_low_confidence_and_nan_metrics(tmp_path: Path)
     reporter = DeterministicMVPReporter()
     with pytest.raises(CorruptInputError):
         reporter.export_report({"bad_metric": float("nan")}, tmp_path / "bad_out")
+
+
+def test_issue3_green_xaxis_ticks_q01_hardware_and_relative_outdir_cli(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Issue #3 regresyon testi: Green X-ekseni saat etiketleri, Q01 donanım kaydı, sentetik etiket ve göreli --out-dir."""
+    import json
+    import sys
+
+    rgb0, mask0 = create_synthetic_rosette_base(192, 192, seed=71)
+    s4d = generate_synthetic_4d_rgbd_pair(
+        rgb0, mask0, true_alpha=0.02, droop_dz_mm=4.0, tilt_deg_t=0.0, tilt_deg_t1=4.0, dt_hours=4.0, seed=71
+    )
+    rgbd_dir = tmp_path / "komatsuna_mini"
+    write_standard_plant_sequence(
+        rgbd_dir,
+        rgb_frames=[
+            cv2.cvtColor(s4d.img_t, cv2.COLOR_RGB2BGR),
+            cv2.cvtColor(s4d.img_t1, cv2.COLOR_RGB2BGR),
+            cv2.cvtColor(s4d.img_t, cv2.COLOR_RGB2BGR),
+        ],
+        elapsed_hours=[0.0, 4.0, 8.0],
+        depth_frames=[
+            s4d.depth_t_mm.astype(np.uint16),
+            s4d.depth_t1_mm.astype(np.uint16),
+            s4d.depth_t_mm.astype(np.uint16),
+        ],
+    )
+
+    rep = run_plant_mvp_sequence(rgbd_dir, "komatsuna", "RGB-D", 4.0, flow_method="farneback", seed=42)
+    green_png = render_green_theorem_verification_png(rep.steps, tmp_path / "green_ticks.png", "mini")
+    green_img = safe_imread(green_png)
+    # Alt eksen saat etiketleri kuşağında (y: 398..426) koyu yazı pikselleri bulunmalı (boş 252 tuval olmamalı)
+    tick_band = green_img[398:426, 80:930]
+    assert int(np.count_nonzero(tick_band < 180)) >= 40, "Green grafiğinde X ekseni saat değerleri çizilmedi."
+
+    # Q01 çıktısında CPU modeli ve mantıksal çekirdek sayısı yer almalı
+    q01_res = benchmark_q01_hd_latency(s4d.img_t, s4d.img_t1, num_runs=1, flow_method="farneback")
+    assert "hardware" in q01_res
+    assert len(str(q01_res["hardware"]["cpu_model"]).strip()) > 0
+    assert int(q01_res["hardware"]["logical_cores"]) >= 1
+
+    # Göreli --out-dir ve Aberystwyth yokken sentetik kaynak etiketinin doğrulanması
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "scripts"))
+    import run_week5_mvp  # type: ignore[import-not-found]
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(run_week5_mvp, "PROJECT_ROOT", tmp_path)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "run_week5_mvp.py",
+            "--rgbd-plant-dir",
+            "komatsuna_mini",
+            "--engine",
+            "farneback",
+            "--ver-pairs",
+            "2",
+            "--out-dir",
+            "outputs/rel_test",
+        ],
+    )
+    rc = run_week5_mvp.main()
+    assert rc == 0
+    out_text = capsys.readouterr().out
+    assert "sentetik rozet çifti (synthetic_rosette)" in out_text
+    assert "gerçek yaprak çifti" not in out_text
+
+    saved_json = json.loads((tmp_path / "outputs" / "rel_test" / "mvp_summary_report.json").read_text(encoding="utf-8"))
+    assert saved_json["m02_pr2_cross_verification"]["source"] == "synthetic_rosette"
+    assert "hardware" in saved_json["q01_hd_1024_latency"]
