@@ -79,6 +79,8 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="Mısır setinden seyrek örnek kare indirir ve temas sayfası yapar.")
     ap.add_argument("--gunler", nargs="+", required=True, help="Örn: 2020-10-14 2020-10-19")
     ap.add_argument("--adim", type=int, default=20, help="Her kaç karede bir indirilsin")
+    ap.add_argument("--bas", type=int, default=0, help="Başlangıç kare numarası")
+    ap.add_argument("--son", type=int, default=None, help="Bitiş kare numarası (dahil)")
     ap.add_argument("--deneme", type=int, default=1, choices=[1, 2, 3])
     ap.add_argument("--yerel-zip-klasoru", type=Path, default=None, help="(Test için) zip'lerin yerel klasörü")
     args = ap.parse_args()
@@ -104,7 +106,8 @@ def main() -> int:
         oturumlar = oturumlara_ayir(gunun_adlari)
         print(f"\n=== {gun} ({zip_adi}) oturumlar: " + ", ".join(f"{s} -> {len(v)} kare" for s, v in oturumlar.items()))
         secilen_saat, kareler = max(oturumlar.items(), key=lambda kv: len(kv[1]))
-        secilenler = [(s, a) for s, a in kareler if s % args.adim == 0]
+        son = args.son if args.son is not None else kareler[-1][0]
+        secilenler = [(s, a) for s, a in kareler if args.bas <= s <= son and (s - args.bas) % args.adim == 0]
         print(f"    Seçilen oturum {secilen_saat} (UTC), her {args.adim} karede bir -> {len(secilenler)} kare indirilecek")
 
         # 3) Seçilen kareleri indir (zaten varsa tekrar indirme)
@@ -123,8 +126,8 @@ def main() -> int:
         print()
 
         # 4) Temas sayfası
-        sayfa = temas_sayfasi(okunanlar, f"{gun} oturum {secilen_saat} UTC - her {args.adim}. kare")
-        sayfa_yolu = cikti / f"temas_{gun}.jpg"
+        sayfa = temas_sayfasi(okunanlar, f"{gun} oturum {secilen_saat} UTC - #{args.bas}..#{son}, her {args.adim}. kare")
+        sayfa_yolu = cikti / f"temas_{gun}_{args.bas}-{son}_adim{args.adim}.jpg"
         cv2.imwrite(str(sayfa_yolu), sayfa, [cv2.IMWRITE_JPEG_QUALITY, 85])
         print(f"    [TAMAM] Temas sayfası: {sayfa_yolu}")
     return 0
