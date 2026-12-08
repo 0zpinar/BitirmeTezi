@@ -78,3 +78,98 @@ def evaluate(flow, pair, reliable=None):
         out["reliable_frac"] = float(reliable[m].mean())
         out["epe_reliable"] = float(e[m_rel].mean()) if m_rel.any() else np.nan
     return out
+
+
+# ---------------------------------------------------------------------------
+# Hafta 6: büyüme (diverjans) hatası ve güvenilirlik haritasının kalitesi
+# ---------------------------------------------------------------------------
+def divergence_error(flow, pair, smooth_sigma=2.0, erode_px=4):
+    """Akıştan hesaplanan diverjansın gerçek diverjansa göre bağıl hatası (%).
+
+    Diverjans M03 ile aynı formülle (np.gradient) ve M03 gibi Gauss yumuşatmalı
+    akıştan hesaplanır. Bağıl hata = ort|div_ölçülen − div_gerçek| / ort|div_gerçek|
+    (yaprak içinde, kenardan erode_px uzakta).
+    """
+    f = np.asarray(flow, np.float32)
+    if smooth_sigma > 0:
+        f = np.stack([cv2.GaussianBlur(f[..., i], (0, 0), smooth_sigma) for i in range(2)], -1)
+    div = np.gradient(f[..., 0], axis=1) + np.gradient(f[..., 1], axis=0)
+    # Gerçek diverjansın tanımlı olduğu bölge (örtücü yaprak gibi NaN alanlar dahil değil)
+    # kenarlarından da erode_px uzak tutulur: sınırda sayısal türev iki hareketi karıştırır.
+    m = eval_mask(pair.mask1 & np.isfinite(pair.div_gt), erode_px)
+    if not m.any():
+        return float("nan")
+    gt = pair.div_gt[m]
+    return float(100 * np.abs(div[m] - gt).mean() / max(np.abs(gt).mean(), 1e-9))
+
+
+def mean_divergence_error(flow, pair, smooth_sigma=2.0, erode_px=4):
+    """Yaprak geneli ORTALAMA büyüme hızının bağıl hatası (%).
+
+    M03'ün raporladığı tek sayı (ortalama büyüme hızı) bu ortalamadan gelir; piksel
+    piksel diverjans gürültülü olsa bile ortalama doğru olabilir.
+    """
+    f = np.asarray(flow, np.float32)
+    if smooth_sigma > 0:
+        f = np.stack([cv2.GaussianBlur(f[..., i], (0, 0), smooth_sigma) for i in range(2)], -1)
+    div = np.gradient(f[..., 0], axis=1) + np.gradient(f[..., 1], axis=0)
+    m = eval_mask(pair.mask1 & np.isfinite(pair.div_gt), erode_px)
+    if not m.any():
+        return float("nan")
+    gt = float(pair.div_gt[m].mean())
+    return float(100 * abs(float(div[m].mean()) - gt) / max(abs(gt), 1e-9))
+
+
+def sparsification(epe, score, fracs=np.linspace(0, 0.9, 10)):
+    """Seyreltme eğrisi: en düşük güvenli %k nokta atılınca kalan ortalama EPE.
+
+    score yüksek = güvenilir. Aynı eğri gerçek hataya göre (kehanet / oracle) de
+    çizilir; iki eğri arasındaki alan (AUSE) ne kadar küçükse güvenilirlik
+    haritası hatalı noktaları o kadar doğru sıralıyor demektir.
+    Döner: (fracs, eğri, kehanet_eğrisi, AUSE)
+    """
+    epe = np.asarray(epe, np.float64).ravel()
+    score = np.asarray(score, np.float64).ravel()
+    n = epe.size
+    # Eşit güvenli noktalarda sıra rastgele olmasın: eşitlikte EPE'yi bilmeden bozmak için
+    # kararlı sıralama + sabit tohumlu küçük titreşim.
+    jitter = np.random.default_rng(0).uniform(0, 1e-9, n)
+    order_conf = np.argsort(score + jitter, kind="stable")     # en güvensiz önce
+    order_orc = np.argsort(-epe, kind="stable")                  # en hatalı önce
+    curve, oracle = [], []
+    for f in fracs:
+        k = int(round(f * n))
+        curve.append(epe[order_conf[k:]].mean())
+        oracle.append(epe[order_orc[k:]].mean())
+    curve, oracle = np.array(curve), np.array(oracle)
+    gap = curve - oracle
+    fr = np.asarray(fracs, np.float64)
+    ause = float(((gap[1:] + gap[:-1]) / 2 * np.diff(fr)).sum() / (fr[-1] - fr[0]))
+    return np.asarray(fracs), curve, oracle, ause
+
+
+def reliability_quality(flow, confidence, pair, occluded=None, thr=0.5):
+    """Güvenilirlik haritasının ne kadar işe yaradığını ölçer (yaprak içinde, 2 px erozyon).
+
+    reliable = confidence >= thr (M03'ün min_confidence kuralı).
+    Döner: reliable_frac, epe_reliable, epe_unreliable, ause,
+           (örtüşme verilirse) occ_recall: kapanan noktaların güvenilmez bulunma oranı,
+           false_alarm: kapanmayan noktaların yanlışlıkla güvenilmez bulunma oranı.
+    """
+    m = eval_mask(pair.mask1)
+    e = epe_map(flow, pair.flow_gt)
+    conf = np.asarray(confidence, np.float32)
+    rel = conf >= thr
+    out = {
+        "reliable_frac": float(rel[m].mean()),
+        "epe_all": float(e[m].mean()),
+        "epe_reliable": float(e[m & rel].mean()) if (m & rel).any() else float("nan"),
+        "epe_unreliable": float(e[m & ~rel].mean()) if (m & ~rel).any() else float("nan"),
+        "ause": sparsification(e[m], conf[m])[3],
+    }
+    if occluded is not None:
+        occ = occluded & m
+        vis = m & ~occluded
+        out["occ_recall"] = float((~rel[occ]).mean()) if occ.any() else float("nan")
+        out["false_alarm"] = float((~rel[vis]).mean()) if vis.any() else float("nan")
+    return out

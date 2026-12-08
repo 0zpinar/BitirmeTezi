@@ -12,13 +12,18 @@ Sorumlu: **Ahmet Eren Aktaş**
 | `scenarios.py` | 3 | 8 zor senaryo: temel, düz yaprak, büyük hareket, ışık, gölge, bulanıklık, parlama, gürültü. |
 | `engines.py` | 3 | Ekip arayüzü: `FarnebackEngine`, `TVL1Engine` (`OpticalFlowEngineBase`, M01Output → M02Output). |
 | `flow.py` (ek) | 5 | `measure_motion` (tek giriş noktası), `select_frame_step` (ADR-02: hareket 1–4 px), ileri-geri kontrol tek fonksiyonda (`fb_consistency`; `engines.py` de bunu kullanır). |
+| `flow.py` (ek) | 6 | Güvenilirlik haritası `reliability_map`: ikili / sürekli (0–1) güven, hareket sınırı testi (`motion_boundary`). Motorlarda `confidence_mode="soft"`, `boundary_check=True` seçenekleri. |
+| `scenarios.py` (ek) | 6 | `make_overlap_pair`: Tip-1 yaprak örtüşmesi; kapanan noktalar biliniyor. |
+| `metrics.py` (ek) | 6 | Diverjans hatası (M03 formülü), seyreltme eğrisi / AUSE, örtüşme yakalama ve yanlış alarm oranı. |
+| `compare.py` | 6 | Adil karşılaştırma: aynı veri (ayarda kullanılmamış tohumlar), aynı bilgisayar ve iş parçacığı, ısınma, karışık sıra, her bileşen iki yönteme de; eşleştirilmiş Wilcoxon + bootstrap. |
 
 ## Komutlar
 ```powershell
 .\.venv\Scripts\python.exe scripts/m02_generate_dataset.py            # 500 çift -> data/synthetic_benchmark/m02/
 .\.venv\Scripts\python.exe scripts/m02_run_experiment.py --split test  # -> outputs/m02/summary.md
 .\.venv\Scripts\python.exe scripts/m02_run_scenarios.py --n-plants 5 # -> outputs/m02/scenarios.md
-.\.venv\Scripts\pytest.exe tests/test_m02_synth.py tests/test_m02_flow.py tests/test_m02_week3.py tests/test_m02_week5.py
+.\.venv\Scripts\python.exe scripts/m02_compare_methods.py         # Hafta 6 -> outputs/m02/karsilastirma/summary.md (~15-20 dk)
+.\.venv\Scripts\pytest.exe tests/test_m02_synth.py tests/test_m02_flow.py tests/test_m02_week3.py tests/test_m02_week5.py tests/test_m02_week6.py
 ```
 
 Deney betikleri tablo için ek olarak `pandas` ve `tabulate` ister

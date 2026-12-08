@@ -7,6 +7,7 @@ Hafta 3: ışığa dayanıklı ön işleme, parlama giderme (Tip-4), kaba-ince h
 Hafta 5: tek giriş noktası measure_motion, ADR-02 kare aralığı seçimi
          (select_frame_step), ileri-geri kontrolün tek fonksiyonda toplanması
          (fb_consistency; engines.py de bunu kullanır).
+Hafta 6: sürekli güven haritası ve hareket sınırı testi (reliability_map).
 
 Hepsi aynı arayüzü kullanır: compute_flow(f1, f2, method, **params) -> HxWx2 float32
 Kayma yönü kare1 -> kare2 (u: yatay, v: dikey, piksel).
@@ -133,6 +134,39 @@ def fb_consistency(F, B, tol_abs=0.5, tol_rel=0.05):
     inside = (mx >= 0) & (mx <= w - 1) & (my >= 0) & (my <= h - 1)
     reliable = (err < thr) & inside
     return reliable, err, thr
+
+
+def motion_boundary(F, a=0.01, b=0.002):
+    """Hareket sınırı testi (Sundaram vd. 2010): akış komşulukta sert değişiyorsa
+    (|∇u|² + |∇v|² > a·|F|² + b) nokta iki farklı hareketin sınırındadır; örtüşen
+    yaprak kenarında akış orada bulanıklaşır. Döner: HxW bool (True = sınır)."""
+    gu = np.gradient(F[..., 0])
+    gv = np.gradient(F[..., 1])
+    g2 = gu[0] ** 2 + gu[1] ** 2 + gv[0] ** 2 + gv[1] ** 2
+    return g2 > a * (F ** 2).sum(-1) + b
+
+
+def reliability_map(F, B, tol_abs=0.5, tol_rel=0.05, mode="binary", boundary=False):
+    """Güvenilirlik haritası C(x,y) ∈ [0, 1] (Hafta 6).
+
+    mode="binary": C = 1 (ileri-geri tutarlı) / 0 (tutarsız) — Hafta 2–5 davranışı.
+    mode="soft"  : C = 2^(−(hata/eşik)²). Hata = eşik iken C = 0,5 olduğundan
+                   M03'ün "C ≥ 0,5 güvenilir" kuralı ikili haritayla AYNI noktaları
+                   seçer; fark, M03'ün ağırlıklı (WLS) hesabında az tutarlı noktaların
+                   daha az ağırlık almasıdır.
+    boundary=True: hareket sınırındaki noktalar (motion_boundary) ayrıca 0 yapılır.
+    """
+    rel, err, thr = fb_consistency(F, B, tol_abs, tol_rel)
+    if mode == "binary":
+        C = rel.astype(np.float32)
+    elif mode == "soft":
+        C = np.exp2(-(err / np.maximum(thr, 1e-6)) ** 2).astype(np.float32)
+        C[~rel & (err < thr)] = 0.0   # eşik içinde ama kare dışına çıkan noktalar
+    else:
+        raise ValueError(f"bilinmeyen güven modu: {mode}")
+    if boundary:
+        C[motion_boundary(F)] = 0.0
+    return C
 
 
 def forward_backward_reliability(f1, f2, method="farneback", tol_abs=0.5,
