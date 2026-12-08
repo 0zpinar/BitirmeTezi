@@ -18,7 +18,7 @@ import numpy as np
 
 from common.contracts import FlowMethod, M01Output, M02Output
 from m02.base import OpticalFlowEngineBase
-from m02.flow import compute_flow, compute_flow_prealigned
+from m02.flow import compute_flow, compute_flow_prealigned, reliability_map
 
 
 def _to_bgr_u8(img: np.ndarray) -> np.ndarray:
@@ -37,13 +37,15 @@ class _M02EngineBase(OpticalFlowEngineBase):
 
     def __init__(self, prep: str = "gray", deglare: bool = False, prealign: bool = False,
                  with_confidence: bool = True, tol_abs: float = 0.5, tol_rel: float = 0.05,
-                 **flow_kw):
+                 confidence_mode: str = "binary", boundary_check: bool = False, **flow_kw):
         self.prep = prep
         self.deglare = deglare
         self.prealign = prealign
         self.with_confidence = with_confidence
         self.tol_abs = tol_abs
         self.tol_rel = tol_rel
+        self.confidence_mode = confidence_mode
+        self.boundary_check = boundary_check
         self.flow_kw = flow_kw
 
     def _flow(self, a, b, ma, mb):
@@ -65,15 +67,8 @@ class _M02EngineBase(OpticalFlowEngineBase):
         if self.with_confidence:
             # İleri-geri tutarlılık: x -> x+F(x) -> geri akışla x'e dönülmeli
             B = self._flow(f2, f1, m2, m1)
-            yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
-            mx, my = xx + F[..., 0], yy + F[..., 1]
-            Bw = np.stack([cv2.remap(B[..., i], mx, my, cv2.INTER_LINEAR,
-                                     borderMode=cv2.BORDER_REPLICATE) for i in range(2)], -1)
-            err = np.linalg.norm(F + Bw, axis=-1)
-            mag = np.sqrt((F ** 2).sum(-1) + (Bw ** 2).sum(-1))
-            reliable = (err < self.tol_abs + self.tol_rel * mag) & \
-                       (mx >= 0) & (mx <= w - 1) & (my >= 0) & (my <= h - 1)
-            confidence = reliable.astype(np.float32)
+            confidence = reliability_map(F, B, self.tol_abs, self.tol_rel,
+                                         mode=self.confidence_mode, boundary=self.boundary_check)
         else:
             confidence = np.ones((h, w), np.float32)
 
