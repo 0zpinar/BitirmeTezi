@@ -4,6 +4,9 @@ Sorumlu: Ahmet Eren Aktaş
 Hafta 2: Farnebäck, TV-L1, ileri-geri güvenilirlik haritası.
 Hafta 3: ışığa dayanıklı ön işleme, parlama giderme (Tip-4), kaba-ince hesap
          (maske tabanlı afin hizalama + artık akış, Tip-3).
+Hafta 5: tek giriş noktası measure_motion, ADR-02 kare aralığı seçimi
+         (select_frame_step), ileri-geri kontrolün tek fonksiyonda toplanması
+         (fb_consistency; engines.py de bunu kullanır).
 
 Hepsi aynı arayüzü kullanır: compute_flow(f1, f2, method, **params) -> HxWx2 float32
 Kayma yönü kare1 -> kare2 (u: yatay, v: dikey, piksel).
@@ -110,28 +113,38 @@ def timed_flow(f1, f2, method="farneback", prep="gray", **kw):
     return fl, time.perf_counter() - t0
 
 
-def forward_backward_reliability(f1, f2, method="farneback", tol_abs=0.5,
-                                 tol_rel=0.05, prep="gray", **kw):
-    """İleri-geri tutarlılık kontrolü.
+def fb_consistency(F, B, tol_abs=0.5, tol_rel=0.05):
+    """İleri-geri tutarlılık testi (ortak çekirdek).
 
-    İleri akış F (1->2) ve geri akış B (2->1) hesaplanır. Güvenilir bir noktada
-    x -> x+F(x) -> x+F(x)+B(x+F(x)) ≈ x olmalıdır. Hata eşikten büyükse nokta
-    "güvenilmez" işaretlenir (yaprak örtüşmesi, parlama vb.).
+    F: ileri akış (1->2), B: geri akış (2->1), ikisi de HxWx2.
+    Güvenilir bir noktada x -> x+F(x) -> x+F(x)+B(x+F(x)) ≈ x olmalıdır.
+    Eşik hareketle birlikte büyür: tol_abs + tol_rel·sqrt(|F|² + |B_w|²).
+    Kare dışına çıkan noktalar da güvenilmezdir.
 
-    Döner: (ileri_akış, güvenilir_mi[HxW bool], fb_hatası[HxW])
+    Döner: (güvenilir_mi[HxW bool], fb_hatası[HxW float32], eşik[HxW float32])
     """
-    F = compute_flow(f1, f2, method, prep=prep, **kw)
-    B = compute_flow(f2, f1, method, prep=prep, **kw)
     h, w = F.shape[:2]
     yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
     mx, my = xx + F[..., 0], yy + F[..., 1]
     Bw = np.stack([cv2.remap(B[..., i], mx, my, cv2.INTER_LINEAR,
                              borderMode=cv2.BORDER_REPLICATE) for i in range(2)], -1)
-    err = np.linalg.norm(F + Bw, axis=-1)
-    mag2 = (F ** 2).sum(-1) + (Bw ** 2).sum(-1)
-    reliable = err < (tol_abs + tol_rel * np.sqrt(mag2))
-    outside = (mx < 0) | (mx > w - 1) | (my < 0) | (my > h - 1)
-    reliable &= ~outside
+    err = np.linalg.norm(F + Bw, axis=-1).astype(np.float32)
+    thr = (tol_abs + tol_rel * np.sqrt((F ** 2).sum(-1) + (Bw ** 2).sum(-1))).astype(np.float32)
+    inside = (mx >= 0) & (mx <= w - 1) & (my >= 0) & (my <= h - 1)
+    reliable = (err < thr) & inside
+    return reliable, err, thr
+
+
+def forward_backward_reliability(f1, f2, method="farneback", tol_abs=0.5,
+                                 tol_rel=0.05, prep="gray", **kw):
+    """İleri-geri tutarlılık kontrolü (Hafta 2 arayüzü, fb_consistency kullanır).
+
+    Hata eşikten büyükse nokta "güvenilmez" işaretlenir (yaprak örtüşmesi,
+    parlama vb.). Döner: (ileri_akış, güvenilir_mi[HxW bool], fb_hatası[HxW])
+    """
+    F = compute_flow(f1, f2, method, prep=prep, **kw)
+    B = compute_flow(f2, f1, method, prep=prep, **kw)
+    reliable, err, _ = fb_consistency(F, B, tol_abs, tol_rel)
     return F, reliable, err
 
 
@@ -179,3 +192,71 @@ def compute_flow_prealigned(f1, f2, mask1, mask2, method="farneback", prep="gray
     Fx = W[0, 0] * px + W[0, 1] * py + W[0, 2] - xx
     Fy = W[1, 0] * px + W[1, 1] * py + W[1, 2] - yy
     return np.stack([Fx, Fy], -1).astype(np.float32)
+
+
+# ---------------------------------------------------------------------------
+# ADR-02: hareket 1–4 piksel aralığına düşecek şekilde kare aralığı seçimi
+# ---------------------------------------------------------------------------
+def leaf_motion_px(f1, f2, mask, q=90):
+    """Yaprak üzerindeki kaymanın q. yüzdeliği (hızlı Farnebäck ile)."""
+    fl = compute_flow(f1, f2, "farneback")
+    mag = np.linalg.norm(fl, axis=-1)[mask]
+    return float(np.percentile(mag, q)) if mag.size else 0.0
+
+
+def select_frame_step(frames, masks, lo=1.0, hi=4.0, max_step=12, start=0):
+    """start karesinden itibaren, yapraktaki hareketin (90. yüzdelik) [lo, hi]
+    aralığına düştüğü EN BÜYÜK adımı döndürür.
+
+    - Hareket k=1'de bile hi'yi aşıyorsa 1 döner (yapraklar hızlı salınıyor;
+      ADR-02: ardışık karelere geri dönülür, büyük hareketi kaba-ince akış çözer).
+    - Hiçbir adımda lo'ya ulaşılamazsa en büyük adım döner (büyüme çok yavaş).
+    Döner: (adım, {adım: hareket_px})
+    """
+    motions = {}
+    best = None
+    for k in range(1, min(max_step, len(frames) - 1 - start) + 1):
+        m = leaf_motion_px(frames[start], frames[start + k], masks[start])
+        motions[k] = m
+        if m > hi:
+            break
+        if m >= lo:
+            best = k
+    if best is None:
+        best = 1 if motions and motions[1] > hi else max(motions, default=1)
+    return best, motions
+
+
+# ---------------------------------------------------------------------------
+# M02 ana giriş noktası (M01 -> M02 -> M03 hattı; ekip sözleşmesi için engines.py)
+# ---------------------------------------------------------------------------
+RECOMMENDED = dict(method="tvl1", prep="norm", deglare=True, prealign=True)
+
+
+def measure_motion(f1, f2, mask1, mask2, method="tvl1", prep="norm", deglare=True,
+                   prealign=True, reliability=True, tol_abs=0.5, tol_rel=0.05, **kw):
+    """M02'nin dışarıya açılan tek fonksiyonu (sözleşmesiz, numpy girdili).
+
+    Girdi : f1, f2 HxWx3 uint8 (M01'den ışığı dengelenmiş kareler),
+            mask1, mask2 HxW bool (M01 yaprak maskeleri).
+    Çıktı : dict(flow=HxWx2 float32, reliable=HxW bool, fb_error=HxW float32,
+                 reliable_frac=float, low_confidence=bool, seconds=float)
+    low_confidence: yaprak üzerinde güvenilir nokta < %50 (rapor M03 kuralı).
+    """
+    t0 = time.perf_counter()
+    mask1, mask2 = np.asarray(mask1, bool), np.asarray(mask2, bool)
+
+    def one(a, b, ma, mb):
+        if prealign:
+            return compute_flow_prealigned(a, b, ma, mb, method, prep=prep, deglare=deglare, **kw)
+        return compute_flow(a, b, method, prep=prep, deglare=deglare, **kw)
+
+    F = one(f1, f2, mask1, mask2)
+    out = dict(flow=F)
+    if reliability:
+        B = one(f2, f1, mask2, mask1)
+        rel, err, _ = fb_consistency(F, B, tol_abs, tol_rel)
+        frac = float(rel[mask1].mean()) if mask1.any() else 0.0
+        out.update(reliable=rel, fb_error=err, reliable_frac=frac, low_confidence=frac < 0.5)
+    out["seconds"] = time.perf_counter() - t0
+    return out
