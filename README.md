@@ -29,47 +29,62 @@ Geliştirme/
 │   │   ├── preprocessing.py        # ExG/LAB ROI, Tip-2 yosun eleme, ADR-01 erozyon, ışık normalizasyonu
 │   │   ├── diagnostics.py          # Hafta 3: ADR-01 sınır ablasyonu, ADR-02 adaptif adım k ve R02 SNR
 │   │   ├── depth_anchoring.py      # Hafta 4: ADR-03 arka plan derinlik çıpalama, z0 ve 10-günlük seri koşucusu
-│   │   └── drought_pipeline.py     # Hafta 6: ExG/LAB kloroz referansı, kontrollü kuraklık, OPPD 1:1 tuval & yan sarkma
+│   │   └── drought_pipeline.py     # Hafta 6–7: ExG/LAB kloroz, OPPD 1:1 tuval, NGB mısır ROI, R05 raf hizalama & yan sarkma
 │   ├── m02/                        # [Ahmet Eren Aktaş] Farnebäck & TV-L1 akış motorları (engines.py, flow.py)
-│   ├── m03/                        # [Sinan Kabak] Kinematik Türev & Stres Analizörü (kinematics.py)
+│   ├── m03/                        # [Sinan Kabak] Kinematik Türev & Stres Analizörü (kinematics.py, stres.py)
 │   ├── m04/                        # [Sinan Kabak] Deney Raporlama & PC GUI arayüzü (ExperimentReporterBase)
-│   └── verification/               # [Ahmed Taha Özpınar] T-VER-01, R01, 4B Sahne Akışı, MVP & Hafta 6 R03/F04
+│   └── verification/               # [Ahmed Taha Özpınar] T-VER-01, R01, 4B, MVP, R03/F04, R06, Ablasyon & F05 PC GUI
 │       ├── synthetic_simulator.py
 │       ├── m02_harness.py
 │       ├── scene_flow_4d.py
 │       ├── mvp_pipeline.py
-│       └── week6_method_b_r03.py
+│       ├── week6_method_b_r03.py
+│       ├── week7_r06_and_maize_validation.py
+│       ├── week8_ablation_and_error_analysis.py
+│       └── week8_pc_gui_session.py
 ├── scripts/
-│   ├── prepare_datasets.py         # 4 benchmark grubu indirme, şema dönüştürme (--convert) ve doğrulama (--verify)
+│   ├── prepare_datasets.py         # 4 benchmark grubu + Zenodo 10991581 mısır indirme, şema dönüştürme ve doğrulama
 │   ├── generate_synthetic_benchmark.py      # T-VER-01 sentetik test çifti üreteci (--real-dir ve 500 çift destekli)
 │   ├── evaluate_m01_real_benchmark.py       # Hafta 2: Gerçek GT maskelerde F01 (mIoU & gama sapması) doğrulayıcı
 │   ├── evaluate_m02_verification.py         # Hafta 2–5: M02 motorları için T-VER-01, R01, TPS ve PR #2 koşucusu
 │   ├── evaluate_m01_week3_adr_proofs.py     # Hafta 3: ADR-01 (>= %40), R05 ECC ve R02 SNR kanıt deneyleri
 │   ├── evaluate_week4_4d_komatsuna.py       # Hafta 4: 4B Lagrangian dz + RANSAC düzlem ve 10-günlük sirkadiyen seri
 │   ├── run_week5_mvp.py                     # Hafta 5: Tek komutlu M01->M02->M03->M04 Ara Savunma MVP boru hattı
-│   └── evaluate_week6_raft_r03_and_drought.py # Hafta 6: Yöntem A vs B/R03 adil karşılaştırma ve F04 erken stres doğrulaması
+│   ├── evaluate_week6_raft_r03_and_drought.py # Hafta 6: Yöntem A vs B/R03 adil karşılaştırma ve F04 erken stres doğrulaması
+│   ├── evaluate_week7_r06_and_real_maize.py   # Hafta 7: R06 yoğun örtüşme/doygunluk, gerçek bileşen merdiveni ve gerçek mısır
+│   ├── evaluate_week8_ablation_and_errors.py  # Hafta 8: Tablo 6.2 EXP-0/ABL-1..4, 4-grup çapraz genelleme ve Tip-1..4 hata analizi
+│   └── launch_week8_pc_gui.py                 # Hafta 8: F05 etkileşimli Tkinter Masaüstü PC GUI & --headless-smoke testi
 ├── tests/
 │   ├── test_m01_pipeline.py        # M01 birim, şema dönüştürücü, ADR-01/02/03 ve Q02 dayanıklılık testleri
 │   ├── test_m02_flow.py            # [Ahmet Eren Aktaş] M02 akış ve güven haritası testleri
 │   ├── test_m02_synth.py           # [Ahmet Eren Aktaş] M02 sentetik büyüme üreteci testleri
 │   ├── test_m02_week3.py           # [Ahmet Eren Aktaş] M02 Hafta 3 zor senaryo ve ekip arayüzü testleri
+│   ├── test_m02_week5.py           # [Ahmet Eren Aktaş] M02 Hafta 5 arayüz ve kare aralığı testleri
+│   ├── test_m02_week6.py           # [Ahmet Eren Aktaş] M02 Hafta 6 güven haritası ve adil karşılaştırma testleri
 │   ├── test_m03_kinematics.py      # [Sinan Kabak] M03 diverjans ve curl operatör testleri
+│   ├── test_m03_stres.py           # [Sinan Kabak] M03 Hafta 6 kuraklık stres alarmı testleri
 │   ├── test_t_ver_01_simulator.py  # T-VER-01 2B/4B matematiksel diverjans, R01 ve M02 sözleşme testleri
 │   ├── test_week5_mvp_pipeline.py  # Hafta 5: Uçtan uca MVP, Poligonal Green (>= %95) ve F05 determinizm testleri
-│   └── test_week6_r03_and_drought.py # Hafta 6: OPPD 1:1 tuval, R03 DIS/B3 örtüşme ve F04 (>=24sa) kuraklık testleri
+│   ├── test_week6_r03_and_drought.py # Hafta 6: OPPD 1:1 tuval, R03 DIS/B3 örtüşme ve F04 (>=24sa) kuraklık testleri
+│   ├── test_week7_r06_and_maize.py # Hafta 7: NGB mısır, R05 üst-raf hizalama, R06 örtüşme ve m03.stres çapraz testleri
+│   └── test_week8_ablation_and_gui.py # Hafta 8: Tablo 6.2 ablasyon, ChronoRoot NIR, Tip-1..4 ve F05 PC GUI testleri
 ├── data/
-│   └── splits/                     # 4 benchmark grubu için sızıntısız %60/%20/%20 Plant-ID manifestoları (JSON)
+│   └── splits/                     # Benchmark grupları için sızıntısız Plant-ID manifestoları (JSON)
 └── docs/
     ├── Hafta1_Problem_Gereksinim_ve_Veri_Hatti.md
     ├── Hafta3_Mimari_ve_ADR_Kararlari.md
     ├── Hafta5_Uctan_Uca_MVP_ve_Ara_Savunma_Raporu.md
     ├── Hafta6_Alternatif_Akis_R03_ve_Kuraklik_Stres_Hatti.md
+    ├── Hafta7_R06_Kanopi_Doygunlugu_ve_Gercek_Misir_Dogrulamasi.md
+    ├── Hafta8_Ablasyon_Hata_Analizi_ve_Masaustu_Arayuz_Raporu.md
     ├── Trello_Hafta1_Kartlari_AhmedTahaOzpinar.md
     ├── Trello_Hafta2_Kartlari_AhmedTahaOzpinar.md
     ├── Trello_Hafta3_Kartlari_AhmedTahaOzpinar.md
     ├── Trello_Hafta4_Kartlari_AhmedTahaOzpinar.md
     ├── Trello_Hafta5_Kartlari_AhmedTahaOzpinar.md
-    └── Trello_Hafta6_Kartlari_AhmedTahaOzpinar.md
+    ├── Trello_Hafta6_Kartlari_AhmedTahaOzpinar.md
+    ├── Trello_Hafta7_Kartlari_AhmedTahaOzpinar.md
+    └── Trello_Hafta8_Kartlari_AhmedTahaOzpinar.md
 ```
 
 ---
@@ -158,6 +173,26 @@ python -m venv .venv
 # Ayrılmış test bölmesinde %95 Bootstrap GA ile Yöntem A vs Yöntem B/R03 (DIS & C-Planı) karşılaştırması,
 # B3 örtüşme analizi, F04 (>= 24sa erken tespit, F1 >= 0.88) ve UNL-CPPD (0°+90° yan sarkma) doğrulaması:
 .\.venv\Scripts\python.exe scripts/evaluate_week6_raft_r03_and_drought.py
+```
+
+### 10. Hafta 7: Gerçek Zenodo `10991581` Yan-Görünüm Mısır Hattı, `R06` Kanopi Doygunluğu ve `PR #5 / PR #6` Çapraz Doğrulaması
+```powershell
+# Zenodo 10991581 (Trial001, 4 mısır x 10 gün, NGB yan-görünüm) HTTP-Range ile indirip standart M01 şemasına dönüştürme:
+.\.venv\Scripts\python.exe scripts/prepare_datasets.py --download maize_sideview
+.\.venv\Scripts\python.exe scripts/prepare_datasets.py --verify data/processed/maize_sideview_real --expected-dt 24.0
+
+# R06 yoğun örtüşme/kanopi doygunluğu, gerçek Aberystwyth bileşen merdiveni ve gerçek mısır erken stres doğrulaması:
+.\.venv\Scripts\python.exe scripts/evaluate_week7_r06_and_real_maize.py
+```
+
+### 11. Hafta 8: Tablo 6.2 Ablasyon (`EXP-0`, `ABL-1..4`), 4 Veri Grubu Çapraz Genelleme, `Tip-1..4` Hata Analizi ve `F05` Masaüstü PC GUI
+```powershell
+# Tablo 6.2 tam kontrollü ablasyon, ChronoRoot NIR dahil 4-grup sıfır-ayar genelleme, Tip-1..4 kök neden ve F05 CLI-GUI eşliği:
+.\.venv\Scripts\python.exe scripts/evaluate_week8_ablation_and_errors.py
+
+# Etkileşimli Tkinter Masaüstü PC GUI uygulamasını başlatma (veya --headless-smoke ile CLI/CI duman testi):
+.\.venv\Scripts\python.exe scripts/launch_week8_pc_gui.py
+.\.venv\Scripts\python.exe scripts/launch_week8_pc_gui.py --headless-smoke
 ```
 
 ---
