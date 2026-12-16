@@ -170,9 +170,9 @@ def test_nonuniform_growth_within_f03_on_true_flow():
 
 
 @pytest.mark.xfail(strict=True, reason=(
-    "Bilinen açık (M02 -> M03 zinciri): ince rozet yapraklarında TV-L1 akışı yaprak kenarında "
-    "büyümeyi küçük ölçüyor; M01'in arka plan nötrlemesiyle bile 4 bitkide zincir "
-    "hatası %6–21 (hep eksik yönde). Hafta 7 M02 işi: kenar bandında diverjans yanlılığını gidermek."))
+    "Bilinen açık (M02 -> M03 zinciri): ince rozet yapraklarında akış düzgün olmayan büyümeyi "
+    "eksik ölçüyor. Hafta 7'de toprak takası (bg_swap) eklendi: 4 bitkide zincir hatası "
+    "%6–21'den %1–16'ya indi ama %5 hedefi henüz tutmuyor (hep eksik yönde)."))
 def test_chain_m01_m02_m03_within_f03():
     errs = []
     for seed in (40, 41, 42, 43):
@@ -181,6 +181,6 @@ def test_chain_m01_m02_m03_within_f03():
         m01n = replace(m01,
                        norm_img_t=neutralize_background_for_flow(m01.norm_img_t, m01.mask_t),
                        norm_img_t1=neutralize_background_for_flow(m01.norm_img_t1, m01.mask_t1))
-        out = KinematicAnalyzer().analyze(m01n, TVL1Engine().compute_flow(m01n))
+        out = KinematicAnalyzer().analyze(m01n, TVL1Engine(bg_swap=True).compute_flow(m01n))
         errs.append(abs(_err_pct(out.mean_growth_rate, _true_rate(pair, m01, 1.0))))
     assert max(errs) <= F03_LIMIT_PCT, f"hatalar %: {np.round(errs, 1)}"

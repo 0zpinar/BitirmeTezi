@@ -8,6 +8,7 @@ Hafta 5: tek giriş noktası measure_motion, ADR-02 kare aralığı seçimi
          (select_frame_step), ileri-geri kontrolün tek fonksiyonda toplanması
          (fb_consistency; engines.py de bunu kullanır).
 Hafta 6: sürekli güven haritası ve hareket sınırı testi (reliability_map).
+Hafta 7: kaba-ince akışta toprak takası (bg_swap): yaprak kenarında büyümenin eksik ölçülmesini giderir.
 
 Hepsi aynı arayüzü kullanır: compute_flow(f1, f2, method, **params) -> HxWx2 float32
 Kayma yönü kare1 -> kare2 (u: yatay, v: dikey, piksel).
@@ -203,12 +204,21 @@ def estimate_affine_from_masks(mask1, mask2, iters=200):
     return W, True
 
 
-def compute_flow_prealigned(f1, f2, mask1, mask2, method="farneback", prep="gray", **kw):
+def compute_flow_prealigned(f1, f2, mask1, mask2, method="farneback", prep="gray",
+                            bg_swap=False, swap_feather=3.0, swap_margin=2, **kw):
     """Kaba-ince akış: F(x) = A·(x + r(x)) − x.
 
     1) A: maskelerden afin hizalama (büyük, düzgün hareket).
     2) g2(x) = f2(A·x): kare2 kare1 koordinatlarına çekilir.
     3) r: f1 ile g2 arasındaki küçük artık akış (Farnebäck / TV-L1).
+
+    bg_swap (Hafta 7): g2'de toprak da A ile çekildiği için, gerçekte durağan olan toprak
+    artık akışta ters yönde (büzülüyormuş gibi) hareket eder; düzenlileştirme bu sahte
+    hareketi yaprak kenarına taşır ve büyüme (diverjans) eksik ölçülür. bg_swap=True iken
+    iki karede de bitki olmayan yerlere (swap_margin px güvenlik payıyla, swap_feather
+    yumuşak geçişle) g2'de kare1'in kendi toprağı konur; ışık değişimi olmasın diye bu toprak
+    önce kare2'nin ışığına uydurulur (_match_lighting). Toprağın artık hareketi böylece 0
+    olur ve yaprak kenarı kirlenmez. Ayrıntı: docs/Hafta7_M02_Toprak_Takasi_AhmetEren.md
     """
     if method == "tvl1":
         # Hizalamadan sonra kalan hareket küçük: az katman/iterasyon yeterli,
@@ -221,11 +231,51 @@ def compute_flow_prealigned(f1, f2, mask1, mask2, method="farneback", prep="gray
     ax = W[0, 0] * xx + W[0, 1] * yy + W[0, 2]
     ay = W[1, 0] * xx + W[1, 1] * yy + W[1, 2]
     g2 = cv2.remap(f2, ax, ay, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT)
+    if bg_swap:
+        soil1 = _match_lighting(f1, f2, mask1, mask2)
+        g2 = _swap_background(soil1, g2, mask1, mask2, ax, ay, swap_feather, swap_margin)
     r = compute_flow(f1, g2, method, prep=prep, **kw)
     px, py = xx + r[..., 0], yy + r[..., 1]
     Fx = W[0, 0] * px + W[0, 1] * py + W[0, 2] - xx
     Fy = W[1, 0] * px + W[1, 1] * py + W[1, 2] - yy
     return np.stack([Fx, Fy], -1).astype(np.float32)
+
+
+def _match_lighting(f1, f2, mask1, mask2, sigma=15.0):
+    """Kare1'in toprağını kare2'nin ışığına uydurur: toprakta (iki karede de bitki olmayan
+    yer) yerel parlaklık oranı G = ort(f2) / ort(f1) bulunur (maskeli Gauss ortalaması) ve
+    kare1 bu oranla çarpılır. Genel ışık değişimi ve yumuşak gölge böylece taşınır."""
+    soil = ((np.asarray(mask1) == 0) & (np.asarray(mask2) == 0)).astype(np.float32)
+    a = f1.astype(np.float32)
+    b = f2.astype(np.float32)
+    w = cv2.GaussianBlur(soil, (0, 0), sigma) + 1e-6
+    if a.ndim == 3:
+        w3 = w[..., None]
+        s3 = soil[..., None]
+    else:
+        w3, s3 = w, soil
+    mb = cv2.GaussianBlur(b * s3, (0, 0), sigma) / w3
+    ma = cv2.GaussianBlur(a * s3, (0, 0), sigma) / w3
+    gain = np.clip((mb + 1.0) / (ma + 1.0), 0.2, 5.0)
+    return np.clip(a * gain + 0.5, 0, 255).astype(f1.dtype)
+
+
+def _swap_background(src, g2, mask1, mask2, ax, ay, feather=3.0, margin=0):
+    """g2'de (kare1 koordinatlarına çekilmiş kare2) iki karede de bitki olmayan yere src'yi
+    (ışığı uydurulmuş kare1) yumuşak geçişle koyar."""
+    m2w = cv2.remap(np.asarray(mask2, np.float32), ax, ay, cv2.INTER_LINEAR,
+                    borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+    plant = np.maximum(m2w, np.asarray(mask1, np.float32))
+    if margin > 0:   # M01 maskesi kusurluysa yaprak kenarını korumak için güvenlik payı
+        k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * margin + 1, 2 * margin + 1))
+        plant = cv2.dilate(plant, k)
+    if feather > 0:
+        plant = cv2.GaussianBlur(plant, (0, 0), feather)
+    a = np.clip(plant, 0.0, 1.0)
+    if g2.ndim == 3:
+        a = a[..., None]
+    out = a * g2.astype(np.float32) + (1.0 - a) * src.astype(np.float32)
+    return np.clip(out + 0.5, 0, 255).astype(g2.dtype) if g2.dtype == np.uint8 else out.astype(g2.dtype)
 
 
 # ---------------------------------------------------------------------------
@@ -264,7 +314,7 @@ def select_frame_step(frames, masks, lo=1.0, hi=4.0, max_step=12, start=0):
 # ---------------------------------------------------------------------------
 # M02 ana giriş noktası (M01 -> M02 -> M03 hattı; ekip sözleşmesi için engines.py)
 # ---------------------------------------------------------------------------
-RECOMMENDED = dict(method="tvl1", prep="norm", deglare=True, prealign=True)
+RECOMMENDED = dict(method="tvl1", prep="norm", deglare=True, prealign=True, bg_swap=True)
 
 
 def measure_motion(f1, f2, mask1, mask2, method="tvl1", prep="norm", deglare=True,
@@ -283,7 +333,8 @@ def measure_motion(f1, f2, mask1, mask2, method="tvl1", prep="norm", deglare=Tru
     def one(a, b, ma, mb):
         if prealign:
             return compute_flow_prealigned(a, b, ma, mb, method, prep=prep, deglare=deglare, **kw)
-        return compute_flow(a, b, method, prep=prep, deglare=deglare, **kw)
+        plain = {k: v for k, v in kw.items() if not k.startswith(("bg_swap", "swap_"))}
+        return compute_flow(a, b, method, prep=prep, deglare=deglare, **plain)
 
     F = one(f1, f2, mask1, mask2)
     out = dict(flow=F)

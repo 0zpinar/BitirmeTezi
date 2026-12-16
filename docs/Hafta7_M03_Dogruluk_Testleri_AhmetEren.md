@@ -29,10 +29,10 @@ Sabit tohumlu, internet ve veri seti gerektirmiyor, ~4 saniyede çalışıyor.
    büyümede 6 bitkide hata %3–8 (en kötü %7,9, hep eksik yönde).
    **Öneri:** maskeli (normalize) yumuşatma: `G*(u·m) / G*(m)`. Prototipte ortalama hata %5,4'ten %2,2'ye indi.
 
-2. **M02 → M03 zinciri (Ahmet Eren, Hafta 7):** M01'in arka plan nötrlemesi + `TVL1Engine` +
-   M03 zincirinde 4 bitkide büyüme hızı %6–21 eksik ölçülüyor. Ana neden ince rozet yapraklarında
-   akışın yaprak kenarında büyümeyi küçük ölçmesi. M01'in nötrlemesi olmadan hata
-   belirgin şekilde daha büyük. 7. haftada M02 tarafında kenar bandındaki diverjans yanlılığı giderilecek.
+2. **M02 → M03 zinciri (Ahmet Eren):** M01'in arka plan nötrlemesi + `TVL1Engine` + M03 zincirinde
+   4 bitkide büyüme hızı %6–21 eksik ölçülüyordu. Nedeni kaba hizalamada toprağın da çekilip artık
+   akışa sızmasıydı. 7. haftada toprak takası eklendi (`docs/Hafta7_M02_Toprak_Takasi_AhmetEren.md`):
+   zincir hatası `TVL1Engine(bg_swap=True)` ile %1–16'ya indi. %5 henüz tutmadığı için test açık kalıyor.
 
 Not: Ahmed'in gerçek Aberystwyth verisindeki T-VER-01 sonuçları (TV-L1 diverjans hatası %2,02)
 farklı bir ölçüt ve daha geniş yapraklar üzerinde; bu testlerdeki rozetler kasıtlı olarak ince ve zor.
