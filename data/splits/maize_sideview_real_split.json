@@ -1,0 +1,25 @@
+{
+  "dataset_name": "maize_sideview_real",
+  "seed": 42,
+  "ratios": [
+    0.25,
+    0.25,
+    0.5
+  ],
+  "dev": [
+    "maize_t01_p01_control"
+  ],
+  "val": [
+    "maize_t01_p04_drought"
+  ],
+  "test": [
+    "maize_t01_p02_drought",
+    "maize_t01_p03_control"
+  ],
+  "counts": {
+    "total": 4,
+    "dev": 1,
+    "val": 1,
+    "test": 2
+  }
+}
