@@ -13,7 +13,7 @@
 
 ### İş Kartı 1 (Hafta 6)
 - **Kart Başlığı:** `[Geliştirme] M01 kuraklık veri hattı: OPPD Zenodo HTTP-Range indirici, 1:1 sabit ölçekli tuval, ExG/L*a*b* kloroz referansı ve yan görünüm sarkma analizörü`
-- **Etiketler:** `Geliştirme`, `Veri`, `AI: Kod`, `AI: Araştırma`, `Öncelik: Yüksek`
+- **Etiketler:** `Geliştirme`, `AI: Kod`, `AI: Araştırma`, `Öncelik: Yüksek`
 - **Üye (Members):** `Ahmed Taha Özpınar`
 
 ```markdown
@@ -26,7 +26,7 @@ Gerçek Süre (saat): 6
 AI Kullanıldı: Evet
 AI Aracı: Gemini
 AI Katkı Oranı: %26-50
-Kanıt Linki: https://github.com/0zpinar/BitirmeTezi/commit/<HAFTA6_COMMIT_1>
+Kanıt Linki: https://github.com/0zpinar/BitirmeTezi/commit/59bd1de4d090e1ce7a383dbb05c0180ba4d8a479
 
 ## Amaç
 Proje raporunun Bölüm 2.1 Grup 3 (`OPPD` kuraklık serileri, kontrollü turgor sönümleme testi ve `UNL-CPPD` yan görünüm), Bölüm 3.1 (`F04`), Bölüm 7 (`R04` C-Planı) ve Bölüm 8.2 (6–7. Hafta kilometre taşı) kapsamında; `F04` erken stres doğrulamasının ihtiyaç duyduğu kuraklık verilerini `M01` standart şemasına aktarmak ve kinematik stres skoruyla karşılaştırılacak klasik renk/kloroz referansını üretmek.
@@ -71,7 +71,7 @@ Gerçek Süre (saat): 8
 AI Kullanıldı: Evet
 AI Aracı: Gemini
 AI Katkı Oranı: %26-50
-Kanıt Linki: https://github.com/0zpinar/BitirmeTezi/commit/<HAFTA6_COMMIT_2>
+Kanıt Linki: https://github.com/0zpinar/BitirmeTezi/commit/67a2d7a536255779e816be639c578c0ac854dc14
 
 ## Amaç
 Proje raporunun Bölüm 8.2 (6–7. Hafta: Alternatif Yöntem ve Çift-Modlu Stres Modülü), Bölüm 6.1–6.3 (adil deney ve `B3` örtüşme analizi), Bölüm 7 (`R03`) ve Bölüm 3.1 (`F04`) kapsamında; danışman kontrol sorusuna (*"Yöntem A ve Yöntem B karşılaştırması aynı veri ve donanımda adil yürütülüyor mu?"*) somut kanıt üretmek ve kinematik stres skorunun renk sararmasından `>= 24 saat` önce, `F1 >= 0.88` ile alarm verdiğini doğrulamak.

@@ -22,7 +22,10 @@ import numpy as np
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT / "src"))
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
+from m01.schema import safe_imwrite  # noqa: E402
 from m03.kinematics import compute_divergence  # noqa: E402
 from verification.synthetic_simulator import (  # noqa: E402
     SyntheticWarpParams,
@@ -75,8 +78,7 @@ def main() -> None:
             paneller.append(renkli_harita(div, ic_maske, f"sigma = {sigma}"))
 
     cikti = PROJECT_ROOT / "outputs" / "m03_yumusatma.png"
-    cikti.parent.mkdir(parents=True, exist_ok=True)
-    cv2.imwrite(str(cikti), np.hstack(paneller))
+    safe_imwrite(cikti, np.hstack(paneller))
     print(f"\nHaritalar kaydedildi: {cikti}")
 
 

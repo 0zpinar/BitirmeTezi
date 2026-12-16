@@ -26,7 +26,7 @@ Gerçek Süre (saat): 5
 AI Kullanıldı: Evet
 AI Aracı: Gemini
 AI Katkı Oranı: %26-50
-Kanıt Linki: https://github.com/0zpinar/BitirmeTezi/commit/<HAFTA5_COMMIT_1>
+Kanıt Linki: https://github.com/0zpinar/BitirmeTezi/commit/200c422efa085839f39bb70f7f676d7b24899cca
 
 ## Amaç
 Proje raporunun Bölüm 4.2 (`ADR-01` S2: akış öncesi + sonrası çift aşamalı ROI izolasyonu), Bölüm 4.2 (`ADR-04`) ve Bölüm 8.1 çapraz test sorumluluğu kapsamında; Ahmet Eren Aktaş'ın `PR #2` ile `main` dalına birleştirilen `FarnebackEngine` ve `TVL1Engine` sınıflarını gerçek Aberystwyth (`380x380`) yaprak dokuları üzerinde doğrulamak ve durağan saksı toprağındaki perlit/granül dokusunun yaprak kenarındaki optik akışı sıfıra çekmesini önlemek (Gereksinim `F01`, `F02`, `F03`).
@@ -70,7 +70,7 @@ Gerçek Süre (saat): 7
 AI Kullanıldı: Evet
 AI Aracı: Gemini
 AI Katkı Oranı: %26-50
-Kanıt Linki: https://github.com/0zpinar/BitirmeTezi/commit/<HAFTA5_COMMIT_2>
+Kanıt Linki: https://github.com/0zpinar/BitirmeTezi/commit/d89c5f5695d9c6e75b087bfbd5cbd2b01aeaf42d
 
 ## Amaç
 Proje raporunun Bölüm 5.1 Adım 5 (Hafta 5 Ara Savunma MVP'si), Bölüm 8.2 (5. Hafta Kilometre Taşı) ve Bölüm 3.1 (`F03`, `F05`, `Q01`, `ADR-04`) gereksinimleri doğrultusunda; üç ekip üyesinin modüllerini (`M01 -> M02 -> M03 -> M04`) tek komutla uçtan uca koşturup gerçek bitki serilerinden (`KOMATSUNA` RGB-D ve `Aberystwyth` gece boşluklu RGB) perspektif düzeltmeli 4B diverjans ısı haritası, örtüşmeyen üst yapraklarda B-spline/poligonal Green teoremi sınır akısı (`>= %95` uyum), 24 saatlik eş-faz sirkadiyen büyüme eğrisi ve `%100` deterministik (`SHA-256`) rapor üreten MVP boru hattını ve Ara Savunma Raporunu tamamlamak.
@@ -96,6 +96,7 @@ Ayrıntılı kayıt: (AI Kullanım Kaydı listesindeki "[AI] Hafta 5 - Gemini - 
 - Kod ve dokümanlar: `src/verification/mvp_pipeline.py`, `src/verification/__init__.py`, `scripts/run_week5_mvp.py`, `tests/test_week5_mvp_pipeline.py`, `docs/Hafta5_Uctan_Uca_MVP_ve_Ara_Savunma_Raporu.md`, `README.md`
 - Üretilen MVP kanıtları (karta Ek olarak yüklendi): `outputs/week5_mvp/mvp_summary_report.json` (`SHA-256: 2ee268b9...`, `%100` deterministik), `mvp_timeseries_metrics.csv`, `mvp_kinematic_heatmap_panel.png`, `mvp_green_theorem_verification.png` (`%98.91` uyum), `mvp_24h_isophase_circadian_curve.png`
 - Otomatik test paketi: `.\.venv\Scripts\pytest.exe` -> `59/59 passed` (`%100`).
+- Düzeltme commit'i (Q01 donanım kaydı & Green X ekseni): https://github.com/0zpinar/BitirmeTezi/commit/6cdbc452d98a5f1d692dec980ae1e7607c18f057
 ```
 
 ---

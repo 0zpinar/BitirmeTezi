@@ -253,3 +253,13 @@ def test_week4_t_ver_01_4d_perspective_and_tilt_recovery() -> None:
     # 2B diverjans sahte negatif küçülme sanarak > %100 yanılırken, 4B düzeltme <= %5.0 hata ile kurtarır
     assert kin.div_2d_per_hour < 0.0 and err_2d_pct > 100.0
     assert err_4d_pct <= 5.0, f"4B perspektif/eğim düzeltmeli diverjans hatası > %5.0: %{err_4d_pct:.2f}"
+
+
+if __name__ == "__main__":
+    from pathlib import Path
+    import sys
+
+    import pytest
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+    raise SystemExit(pytest.main([__file__, "-v"]))

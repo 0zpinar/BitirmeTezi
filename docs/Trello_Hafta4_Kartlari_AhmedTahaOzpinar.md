@@ -26,7 +26,7 @@ Gerçek Süre (saat): 5
 AI Kullanıldı: Evet
 AI Aracı: Gemini
 AI Katkı Oranı: %26-50
-Kanıt Linki: https://github.com/0zpinar/BitirmeTezi/commit/<HAFTA4_COMMIT_1>
+Kanıt Linki: https://github.com/0zpinar/BitirmeTezi/commit/fe218c81981d92e2567b50ef816d81778f116391
 
 ## Amaç
 Proje raporunun Bölüm 3.2, Bölüm 4.2 (`ADR-03`), Bölüm 5.1 Adım 4 ve Bölüm 7 (`R04` B-Planı) hedefleri kapsamında; saf RGB veya ölçek kaymalı (flicker) derinlik haritalarını durağan saksı/toprak pikselleri üzerinden ilk kareye çıpalamak (`Z*_{t+1} = s * Z_{t+1} + d`), ilk 48 saatlik kalibrasyon periyodundan referans kamera-bitki mesafesini (`z0 [mm]`) sabitlemek ve 10 günlük serilerde çimlenme öncesi (`< %1` alan) geçersiz kareleri gizlemeden şeffaf biçimde raporlayan zaman serisi yürütücüsünü geliştirmek.
@@ -71,7 +71,7 @@ Gerçek Süre (saat): 6
 AI Kullanıldı: Evet
 AI Aracı: Gemini
 AI Katkı Oranı: %26-50
-Kanıt Linki: https://github.com/0zpinar/BitirmeTezi/commit/<HAFTA4_COMMIT_2>
+Kanıt Linki: https://github.com/0zpinar/BitirmeTezi/commit/005a5f53d5895173a1d3b02c9dcbd17bd4ac095d
 
 ## Amaç
 Proje raporunun Bölüm 1.2 (Soru 2), Bölüm 3.2 (Denklem 1–2) ve Bölüm 5.1 Adım 4 (Hafta 4 MVP) kapsamında; yaprağın kameradan uzaklaşması (`dz_Lag`) veya `15°` dikleşmesi/eğilmesi (`cos theta`) nedeniyle klasik 2B sistemlerin düştüğü "sahte küçülme" yanılsamasını kanıtlayan `T-VER-01-4D` doğrulama paketini geliştirmek ve gerçek KOMATSUNA `5` bitki x `10` gün (`300` RGB-D kare, `dt = 4 sa`) serisini uçtan uca koşturarak perspektif düzeltmeli sirkadiyen büyüme dalgası grafiğini üretmek.

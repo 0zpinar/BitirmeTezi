@@ -993,9 +993,11 @@ def render_24h_isophase_circadian_curve_png(
             cv2.LINE_AA,
         )
         cv2.rectangle(canvas, (ml, mt2), (ml + pw, mt2 + ph2), (90, 90, 90), 1)
-        all_t2 = [s.timestamp_mid_hours for s in rgb_report.steps] + [
-            s.timestamp_t1_hours for s in rgb_report.isophase_24h_steps
-        ]
+        all_t2 = (
+            [s.timestamp_mid_hours for s in rgb_report.steps]
+            + [s.timestamp_t1_hours for s in rgb_report.isophase_24h_steps]
+            + [sk.timestamp_t1_hours for sk in rgb_report.skipped_steps]
+        )
         max_h2 = max(max(all_t2, default=25.0), 24.5)
         vals2 = [s.div_2d_mean_per_h for s in rgb_report.steps] + [
             s.div_2d_mean_per_h for s in rgb_report.isophase_24h_steps
@@ -1008,6 +1010,33 @@ def render_24h_isophase_circadian_curve_png(
             py = int(round(mt2 + ph2 - (np.clip(yv, vmin2, vmax2) - vmin2) / max(vmax2 - vmin2, 1e-6) * ph2))
             return px, py
 
+        # Büyük (> 6 saat) gece ve seyrek çekim boşluklarını arka plan şeridiyle açıkça işaretle
+        large_gaps = [
+            sk for sk in rgb_report.skipped_steps if (sk.timestamp_t1_hours - sk.timestamp_t_hours) >= 6.0
+        ]
+        for g_idx, sk in enumerate(large_gaps):
+            gx0, _ = _xy2(sk.timestamp_t_hours, vmin2)
+            gx1, _ = _xy2(sk.timestamp_t1_hours, vmin2)
+            gap_dur = sk.timestamp_t1_hours - sk.timestamp_t_hours
+            is_night_band = g_idx == 0
+            band_color = (232, 236, 245) if is_night_band else (243, 244, 246)
+            cv2.rectangle(canvas, (gx0 + 1, mt2 + 1), (max(gx0 + 2, gx1 - 1), mt2 + ph2 - 1), band_color, -1)
+            cv2.line(canvas, (gx0, mt2), (gx0, mt2 + ph2), (195, 200, 210), 1)
+            cv2.line(canvas, (gx1, mt2), (gx1, mt2 + ph2), (195, 200, 210), 1)
+            band_lbl = f"Night Gap ({gap_dur:.1f}h, Skipped)" if is_night_band else f"Sparse Gap ({gap_dur:.1f}h, Skipped)"
+            if gx1 - gx0 >= 120:
+                cv2.putText(
+                    canvas,
+                    band_lbl,
+                    (gx0 + max(8, (gx1 - gx0 - 7 * len(band_lbl)) // 2), mt2 + 22),
+                    cv2.FONT_HERSHEY_SIMPLEX,
+                    0.38,
+                    (95, 100, 120),
+                    1,
+                    cv2.LINE_AA,
+                )
+        cv2.rectangle(canvas, (ml, mt2), (ml + pw, mt2 + ph2), (90, 90, 90), 1)
+
         _, yz2 = _xy2(0.0, 0.0)
         cv2.line(canvas, (ml, yz2), (ml + pw, yz2), (180, 180, 180), 1, cv2.LINE_AA)
         for i, st in enumerate(rgb_report.steps):
@@ -1015,8 +1044,11 @@ def render_24h_isophase_circadian_curve_png(
             cv2.circle(canvas, p_cur, 4, (45, 145, 65), -1, cv2.LINE_AA)
             if i > 0:
                 p_prev = _xy2(rgb_report.steps[i - 1].timestamp_mid_hours, rgb_report.steps[i - 1].div_2d_mean_per_h)
-                if st.had_preceding_night_gap or (st.timestamp_t_hours - rgb_report.steps[i - 1].timestamp_t1_hours > 2.0):
-                    _draw_dashed_line(canvas, p_prev, p_cur, (130, 130, 130), thickness=2, dash_px=7)
+                gap_span = st.timestamp_t_hours - rgb_report.steps[i - 1].timestamp_t1_hours
+                if gap_span >= 6.0:
+                    _draw_dashed_line(canvas, p_prev, p_cur, (110, 115, 135), thickness=2, dash_px=9)
+                elif st.had_preceding_night_gap or gap_span > 0.6:
+                    _draw_dashed_line(canvas, p_prev, p_cur, (150, 165, 150), thickness=1, dash_px=4)
                 else:
                     cv2.line(canvas, p_prev, p_cur, (45, 145, 65), 2, cv2.LINE_AA)
 
