@@ -85,3 +85,13 @@ def test_boyut_uyusmazligi_hata_verir():
     m02.displacement_px = m02.displacement_px[:90, :90]
     with pytest.raises(PlantKinematicsError):
         KinematicAnalyzer().analyze(m01, m02)
+
+
+if __name__ == "__main__":
+    from pathlib import Path
+    import sys
+
+    import pytest
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+    raise SystemExit(pytest.main([__file__, "-v"]))

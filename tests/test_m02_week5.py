@@ -83,3 +83,13 @@ def test_engine_inside_mvp_adapter_keeps_contract(pair, engine_cls):
     assert np.abs(out.displacement_px[soil]).max() == 0.0       # ADR-01
     assert np.allclose(out.velocity_field[..., :2], out.displacement_px / m01.dt_hours)
     assert evaluate(out.displacement_px, pair)["epe"] <= 1.25
+
+
+if __name__ == "__main__":
+    from pathlib import Path
+    import sys
+
+    import pytest
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+    raise SystemExit(pytest.main([__file__, "-v"]))

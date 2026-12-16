@@ -161,3 +161,13 @@ def test_f04_controlled_drought_early_lead_time_and_nyquist_sideview_droop(tmp_p
     )
     assert daily_res.nyquist_macro_mode_active is True
     assert daily_res.gamma_circadian_weight == 0.0
+
+
+if __name__ == "__main__":
+    from pathlib import Path
+    import sys
+
+    import pytest
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+    raise SystemExit(pytest.main([__file__, "-v"]))

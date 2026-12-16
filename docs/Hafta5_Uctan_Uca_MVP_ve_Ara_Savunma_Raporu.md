@@ -51,7 +51,7 @@ Ahmet Eren Aktaş'ın PR #2 ile `main` dalına birleştirilen `FarnebackEngine` 
 | Gerçek Veri Serisi & Modalite | İşlenen Geçerli Adım / Eş-Faz Çifti | Şeffaf Atlanan Adım (`M01` Fail-Safe) | Ortalama 2B vs 4B Net Büyüme (`saat^-1`) | `24 sa` Eş-Faz Net Büyüme (`saat^-1`) | Poligonal Green Sınır Akısı Uyumu (`>= %95`) |
 |---|---|---|---|---|---|
 | **`komatsuna_p03` (`RGB-D`, `10` gün, `Δt = 4 sa`)** | `56` ardışık 4B adım + `51` eş-faz çifti | `3` erken fide adımı (`alan < %1`, `0` çökme) | 2B: `+0.01367`<br/>**4B: `+0.00881`** (`z0 = 516.5 mm`) | **`+0.01028 sa^-1`** | **`%98.91`** *(Temsili kare: `%99.78` — **Geçti**)* |
-| **`psi_tray01_pot_01` (`RGB`, Gece Boşluklu)** | `2` gündüz adımı (`Δt = 15 dk`) + `1` doğrudan `24.16 sa` eş-faz çifti | `4` gece/periyot aşımı boşluğu (`12.38 sa`, `11.78 sa` — grafikte kesikli çizgi) | Gündüz 2B: `+0.00755` | **`+0.00136 sa^-1`** *(Doğrudan $I_t \to I_{t+24\text{sa}}$)* | **`%99.77`** *(**Geçti**)* |
+| **`psi_tray01_pot_01` (`RGB`, Gece Boşluklu)** | `4` gündüz adımı (`1.` gün + `2.` gün sabah/akşam) + `2` doğrudan `24 sa` eş-faz çifti | Gece boşluğu (`12.38 sa`) ve seyrek çekim boşluğu (`11.05 sa` — grafikte şerit ve kesikli çizgi) | Gündüz 2B: `-0.00018` *(yaprak eğilmesi karışık)* | **`+0.00131 sa^-1`** *(Doğrudan $I_t \to I_{t+24\text{sa}}$)* | **`%98.97`** *(**Geçti**)* |
 
 ### 3.2 `F05` Tekrarlanabilirlik (`seed = 42`) ve `Q01` HD Gecikme (`1024x1024 px`) Kanıtları
 - **`F05` Determinizm Kanıtı:** Sabit `seed = 42` ile uçtan uca boru hattı art arda iki kez baştan çalıştırılmış; üretilen `mvp_summary_report.json` (`SHA-256: c3fef83e...`) ve `mvp_timeseries_metrics.csv` (`SHA-256: 3514ead3...`) dosyalarının **bit-bit `%100` özdeş olduğu** doğrulanmıştır.

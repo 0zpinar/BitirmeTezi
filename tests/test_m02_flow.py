@@ -45,3 +45,13 @@ def test_bad_method_raises(plant):
     img, _, _ = plant
     with pytest.raises(ValueError):
         compute_flow(img, img, "raft")
+
+
+if __name__ == "__main__":
+    from pathlib import Path
+    import sys
+
+    import pytest
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+    raise SystemExit(pytest.main([__file__, "-v"]))

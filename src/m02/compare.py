@@ -26,11 +26,11 @@ import time
 import cv2
 import numpy as np
 
-from .flow import compute_flow, compute_flow_prealigned, reliability_map
 from dataclasses import replace
 
-from .metrics import divergence_error, evaluate, mean_divergence_error, reliability_quality
-from .scenarios import SCENARIOS, make_overlap_pair, make_scenario_pairs
+from m02.flow import compute_flow, compute_flow_prealigned, reliability_map
+from m02.metrics import divergence_error, evaluate, mean_divergence_error, reliability_quality
+from m02.scenarios import SCENARIOS, make_overlap_pair, make_scenario_pairs
 
 # Bileşen merdiveni: her basamak bir öncekine tek bileşen ekler.
 LADDER = {

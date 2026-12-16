@@ -98,3 +98,13 @@ def test_engine_contract_shapes(engine_cls):
 def test_engine_passes_tver01_epe_and_soil_gates(engine_cls):
     r = evaluate_m02_engine_on_samples(engine_cls(with_confidence=False), _tver_samples())
     assert r.passed_f02_combined_epe and r.passed_zero_soil_leakage
+
+
+if __name__ == "__main__":
+    from pathlib import Path
+    import sys
+
+    import pytest
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+    raise SystemExit(pytest.main([__file__, "-v"]))

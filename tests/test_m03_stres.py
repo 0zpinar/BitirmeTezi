@@ -57,3 +57,13 @@ def test_renk_alarmi_sararma_gununu_bulur():
     susuz = np.array([0.40, 0.40, 0.40, 0.40, 0.40, 0.36, 0.35, 0.34])  # 5. günden itibaren %10 düşük
     assert renk_alarmi(susuz, kontrol, esik=0.05, ust_uste=2) == 6
     assert renk_alarmi(kontrol, kontrol) is None
+
+
+if __name__ == "__main__":
+    from pathlib import Path
+    import sys
+
+    import pytest
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+    raise SystemExit(pytest.main([__file__, "-v"]))

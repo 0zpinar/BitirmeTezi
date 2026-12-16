@@ -25,7 +25,7 @@ Gerçek Süre (saat): 6
 AI Kullanıldı: Evet
 AI Aracı: Gemini
 AI Katkı Oranı: %26-50
-Kanıt Linki: https://github.com/0zpinar/BitirmeTezi/commit/<HAFTA2_COMMIT_1>
+Kanıt Linki: https://github.com/0zpinar/BitirmeTezi/commit/efd26271a365cabb99180e43cc69c4ed65deac80
 
 ## Amaç
 Proje raporunun Bölüm 2.1 ve Bölüm 3.1 (Gereksinim F01) hedefleri doğrultusunda gerçek KOMATSUNA 4B RGB-D (`5` bitki x `60` kare = `300` eşleşmeli RGB, 16-bit derinlik ve GT maske) ile ChronoRoot 2.0 NIR (`36` kare) veri setlerini indirip standart M01 şemasına dönüştürmek ve sızıntısız `dev/val/test` bölmeleri üzerinde `mIoU >= 0.92` ile gama parlaklık sapması `<= %5.0` kriterlerini doğrulamak.
@@ -69,7 +69,7 @@ Gerçek Süre (saat): 6
 AI Kullanıldı: Evet
 AI Aracı: Gemini
 AI Katkı Oranı: %26-50
-Kanıt Linki: https://github.com/0zpinar/BitirmeTezi/commit/<HAFTA2_COMMIT_2>
+Kanıt Linki: https://github.com/0zpinar/BitirmeTezi/commit/c287eab8151e6ca88695d8db3e8fb8e9d18bdef0
 
 ## Amaç
 Proje raporunun Bölüm 5.1 Adım 2 ve Bölüm 8.1 çapraz test sorumluluğu kapsamında, Ahmet Eren Aktaş'ın geliştireceği `M02` optik akış motorlarını (`Farnebäck`, `DualTVL1` ve `R01` B-Planı `Kontur-TPS`) hem prosedürel rozet hem gerçek KOMATSUNA yaprakları üzerinde otomatik denetleyen `M02AcceptanceReport` koşucusunu ve `R01` (yaprak merkezi/kenarı diverjans hata oranı `> 3x`) tetikleyicisini hazırlamak (Gereksinim F02, F03, R01).

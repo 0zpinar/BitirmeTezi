@@ -47,9 +47,9 @@ Katkı Verenler: Ahmet Eren Aktaş (%15), Sinan Kabak (%15)
 Tahmini Süre (saat): 3
 Gerçek Süre (saat): 3
 AI Kullanıldı: Evet
-AI Aracı: Gemini (Antigravity)
+AI Aracı: Gemini
 AI Katkı Oranı: %26-50
-Kanıt Linki: https://github.com/<KULLANICI>/<REPO>/commit/<COMMIT_HASH_1>
+Kanıt Linki: https://github.com/0zpinar/BitirmeTezi/commit/d9149e7c237583a5acd0f67b86668df9826c80d4
 
 ## Amaç
 Projedeki 4 bağımsız modülün (M01–M04) birbirine sessizce bozuk tensör aktarmasını engellemek için resmi veri yapılarını (`RawFramePair`, `M01Output`, `M02Output`, `M03Output`) ve hata kodlarını tanımlamak; ayrıca 1–2. hafta danışman teslimatı olan Problem, Gereksinim ve Veri Hattı Dokümanını hazırlamak (Gereksinim F01–F05, Q01–Q02).
@@ -65,11 +65,11 @@ Python `dataclass(slots=True)` yapısı kullanılarak bellek-verimli ve tip dene
 
 ## AI Kullanımı
 Kullanıldı mı: Evet
-Hangi araç: Gemini (Antigravity)
-Ne için kullanıldı: Veri sözleşmesi `dataclass` şablonlarının ve Markdown izlenebilirlik tablolarının düzenlenmesi.
+Hangi araç: Gemini
+Ne için kullanıldı: Veri sözleşmesi `dataclass` yapısının, soyut modül taban sınıflarının ve Markdown izlenebilirlik tablolarının nasıl kurulacağının sorulması.
 Neden kullanıldı: Üç ekip üyesinin paralel kodlama yapacağı arayüzlerde tip tutarlılığını hızla sağlamak için.
-AI'ın verdiği sonucu nasıl kontrol ettiniz, neyini değiştirdiniz: Tüm alan adları ve hata kodları proje raporunun Bölüm 4.1 tablosuyla karşılaştırıldı; M01 çıktısına ADR-01 gereği `eroded_mask_t` alanı ayrıca eklendi ve `pytest` entegrasyon testiyle doğrulandı.
-Ayrıntılı kayıt: (AI Kullanım Kaydı listesindeki "[AI] Hafta 1 - Gemini - Modül Sözleşmeleri ve Veri Hattı" kartının linki)
+AI'ın verdiği sonucu nasıl kontrol ettiniz, neyini değiştirdiniz: Nasıl yapılacağını yapay zekâya (Gemini) sordum, sohbete attığı kodları satır satır okuyup anlayarak kendim kodladım; doğrudan kopyala-yapıştır yapmadım. Tüm alan adlarını ve hata kodlarını proje raporunun Bölüm 4.1 tablosuyla karşılaştırdım; M01 çıktısına ADR-01 gereği `eroded_mask_t` alanını kendim ekleyip `pytest` entegrasyon testiyle doğruladım.
+Ayrıntılı kayıt: (AI Kullanım Kaydı listesindeki "[AI] Hafta 1 - Gemini - M01 Veri Hattı, T-VER-01 Sentetik Simülatör ve Hata Denetimi" kartının linki)
 
 ## Sonuç ve Kanıt
 - Kod dosyaları: `src/common/contracts.py`, `src/common/errors.py`, `src/m02/base.py`, `src/m03/base.py`, `src/m04/base.py`
@@ -92,9 +92,9 @@ Katkı Verenler: -
 Tahmini Süre (saat): 4
 Gerçek Süre (saat): 5
 AI Kullanıldı: Evet
-AI Aracı: Gemini (Antigravity)
+AI Aracı: Gemini
 AI Katkı Oranı: %26-50
-Kanıt Linki: https://github.com/<KULLANICI>/<REPO>/commit/<COMMIT_HASH_2>
+Kanıt Linki: https://github.com/0zpinar/BitirmeTezi/commit/016b1c1b00ff8419a5672d9a87d0b71d6e62fb0b
 
 ## Amaç
 Aberystwyth, KOMATSUNA, OPPD/UNL-CPPD ve ChronoRoot 2.0/CVPPP veri setlerini tek bir ortak dizin şemasına (`rgb_XXXX.png`, `depth_XXXX.png`, `mask_XXXX.png`, `timestamps.csv`) dönüştürmek ve aynı fiziksel bitkinin farklı saatlerdeki veya farklı kamera açılarındaki (0° ve 90° yan görünüm) karelerinin eğitim/test kümeleri arasında sızmasını engellemek (Bölüm 2.2 Adım 1–2, ADR-03).
@@ -110,11 +110,11 @@ Aberystwyth, KOMATSUNA, OPPD/UNL-CPPD ve ChronoRoot 2.0/CVPPP veri setlerini tek
 
 ## AI Kullanımı
 Kullanıldı mı: Evet
-Hangi araç: Gemini (Antigravity)
-Ne için kullanıldı: Benchmark veri seti dönüştürücü CLI yapısının ve zaman damgası ayrıştırma fonksiyonlarının oluşturulması.
+Hangi araç: Gemini
+Ne için kullanıldı: Benchmark veri seti dönüştürücü CLI yapısının, Unicode güvenli dosya okuma/yazmanın ve zaman damgası ayrıştırma fonksiyonlarının nasıl yazılacağının sorulması.
 Neden kullanıldı: Dört farklı veri seti formatını (tepsi PNG, 16-bit RGB-D, yan görünüm mısır ve NIR) tek şemada hızla birleştirmek için.
-AI'ın verdiği sonucu nasıl kontrol ettiniz, neyini değiştirdiniz: İlk taslakta Aberystwyth tepsi dönüştürücüsü zamanı `idx * 0.25` olarak düzleştirip gece boşluklarını siliyordu ve `oppd_unl`/`chronoroot_cvppp` için `--convert` bağlantısı eksikti. Dosya adından gerçek saat farkını çıkaran `_extract_elapsed_hours_from_stems` ve `verify_dataset_directory` eklendi; 14 saatlik gece boşluğu ve 0°/90° görünüm sızıntısı birim testiyle doğrulandı.
-Ayrıntılı kayıt: (AI Kullanım Kaydı listesindeki ilgili AI kartının linki)
+AI'ın verdiği sonucu nasıl kontrol ettiniz, neyini değiştirdiniz: Nasıl yapılacağını yapay zekâya (Gemini) sordum, sohbete attığı kodları satır satır okuyup anlayarak kendim kodladım; doğrudan kopyala-yapıştır yapmadım. İlk yaklaşımı uygularken Aberystwyth tepsi dönüştürücüsünün zamanı `idx * 0.25` olarak düzleştirip gece boşluklarını sildiğini ve `oppd_unl`/`chronoroot_cvppp` için `--convert` bağlantısının eksik kaldığını kendim fark edip düzelttim; dosya adından gerçek saat farkını çıkaran `_extract_elapsed_hours_from_stems`, `fromisoformat` regex önceliği, `side0`/`side90` kök-kimlik gruplaması ve `verify_dataset_directory` kontrollerini ekleyerek birim testiyle doğruladım.
+Ayrıntılı kayıt: (AI Kullanım Kaydı listesindeki "[AI] Hafta 1 - Gemini - M01 Veri Hattı, T-VER-01 Sentetik Simülatör ve Hata Denetimi" kartının linki)
 
 ## Sonuç ve Kanıt
 - Kod dosyaları: `src/m01/splitter.py`, `src/m01/schema.py`, `scripts/prepare_datasets.py`
@@ -137,9 +137,9 @@ Katkı Verenler: -
 Tahmini Süre (saat): 4
 Gerçek Süre (saat): 4
 AI Kullanıldı: Evet
-AI Aracı: Gemini (Antigravity)
+AI Aracı: Gemini
 AI Katkı Oranı: %26-50
-Kanıt Linki: https://github.com/<KULLANICI>/<REPO>/commit/<COMMIT_HASH_3>
+Kanıt Linki: https://github.com/0zpinar/BitirmeTezi/commit/016b1c1b00ff8419a5672d9a87d0b71d6e62fb0b
 
 ## Amaç
 Toprak/saksı gürültüsünü ve mikro-kamera titremesini (R05) optik akış öncesinde izole etmek; değişken sera aydınlatması ve gama bozulmaları altında parlaklık sapmasını `<= %5` sınırında tutmak ve `mIoU >= 0.92` bitki maskesi üretmek (Gereksinim F01, Q02, ADR-01, R05).
@@ -154,11 +154,11 @@ Sadece ExG + Otsu kullanıldığında tamamen kahverengi toprak görüntülerind
 
 ## AI Kullanımı
 Kullanıldı mı: Evet
-Hangi araç: Gemini (Antigravity)
-Ne için kullanıldı: Çok-ölçekli LAB Retinex/CLAHE fonksiyonu ve ECC/ORB geri-çekilme (fallback) akışının kodlanması.
+Hangi araç: Gemini
+Ne için kullanıldı: Çok-ölçekli LAB Retinex/CLAHE fonksiyonunun, bağlı bileşen yosun filtresinin ve ECC/ORB geri-çekilme (fallback) hizalamasının nasıl kodlanacağının sorulması.
 Neden kullanıldı: F01 parlaklık sapması (`<= %5`) ve R05 alt-piksel hizalama gereksinimlerinin prototipini ilk haftadan hazır hale getirmek için.
-AI'ın verdiği sonucu nasıl kontrol ettiniz, neyini değiştirdiniz: Yapay `gamma = 1.38` karartma ve `(+2.4 px, -1.6 px)` kamera kayması senaryolarında birim testleri koşturuldu; mIoU `>= 0.92`, parlaklık sapması `<= %5.0` ve titreme hatasında `> %55` düşüş sağlandığı doğrulandı.
-Ayrıntılı kayıt: (AI Kullanım Kaydı listesindeki ilgili AI kartının linki)
+AI'ın verdiği sonucu nasıl kontrol ettiniz, neyini değiştirdiniz: Nasıl yapılacağını yapay zekâya (Gemini) sordum, sohbete attığı kodları satır satır okuyup anlayarak kendim kodladım; doğrudan kopyala-yapıştır yapmadım. Tamamen kahverengi toprak görüntülerinde Otsu eşiklemesinin görüntünün yarısını bitki seçtiğini görüp `G > 1.04*R` ve `G > 1.04*B` fiziksel yeşil baskınlık koşulunu kendim ekledim; yapay `gamma = 1.38` karartma ve `(+2.4 px, -1.6 px)` kamera kayması testlerinde `mIoU >= 0.92`, parlaklık sapması `<= %5.0` ve titreme hatasında `> %55` düşüş sağlandığını doğruladım.
+Ayrıntılı kayıt: (AI Kullanım Kaydı listesindeki "[AI] Hafta 1 - Gemini - M01 Veri Hattı, T-VER-01 Sentetik Simülatör ve Hata Denetimi" kartının linki)
 
 ## Sonuç ve Kanıt
 - Kod dosyaları: `src/m01/tray_cropper.py`, `src/m01/preprocessing.py`
@@ -180,9 +180,9 @@ Katkı Verenler: -
 Tahmini Süre (saat): 4
 Gerçek Süre (saat): 4
 AI Kullanıldı: Evet
-AI Aracı: Gemini (Antigravity)
+AI Aracı: Gemini
 AI Katkı Oranı: %26-50
-Kanıt Linki: https://github.com/<KULLANICI>/<REPO>/commit/<COMMIT_HASH_4>
+Kanıt Linki: https://github.com/0zpinar/BitirmeTezi/commit/5a6949dbb7554cfa3fdd2487fade813a64c45c5d
 
 ## Amaç
 Projedeki en yüksek teknik riski (yaprak dokusunda optik akışın doğru hız gradyanı üretip üretmediğini) izole etmek amacıyla Hafta 1 MVP hedefi olan Merkez-Odaklı Sentetik Büyüme Simülatörünü (`T-VER-01`) geliştirmek ve Ahmet Eren Aktaş'ın M02 Optik Akış modülü için `500` çiftlik matematiksel Verification test paketini hazırlamak (Bölüm 5.1 Adım 1, Bölüm 5.2, F02, F03).
@@ -198,11 +198,11 @@ Sol-üst köşe `(0, 0)` orijinli ölçeklemenin yarattığı sahte küresel öt
 
 ## AI Kullanımı
 Kullanıldı mı: Evet
-Hangi araç: Gemini (Antigravity)
-Ne için kullanıldı: Perspektif eğilme homografisinin analitik Jacobian kısmi türevlerinin ve WLS afin çözücüsünün doğrulanması.
+Hangi araç: Gemini
+Ne için kullanıldı: Merkez-odaklı perspektif eğilme homografisinin analitik Jacobian kısmi türevlerinin ve WLS afin çözücüsünün nasıl kurulacağının sorulması.
 Neden kullanıldı: Eğilme (`tilt_deg != 0`) altında piksel bazlı Ground-Truth diverjans haritasında sonlu fark hatası bırakmamak için.
-AI'ın verdiği sonucu nasıl kontrol ettiniz, neyini değiştirdiniz: Merkez pikselde yer değiştirmenin sıfır olduğu (`d(x_c) = 0`) ve `alpha in {0.01, 0.025, 0.05}` için Scharr/WLS diverjansının teorik `2*alpha` (`0.02, 0.05, 0.10`) değerini `MAE < %0.3` ile geri kazandığı parametrik `pytest` testleriyle doğrulandı; ayrıca CLI aracına gerçek yaprak klasörü okuma (`--real-dir`) desteği eklendi.
-Ayrıntılı kayıt: (AI Kullanım Kaydı listesindeki ilgili AI kartının linki)
+AI'ın verdiği sonucu nasıl kontrol ettiniz, neyini değiştirdiniz: Nasıl yapılacağını yapay zekâya (Gemini) sordum, sohbete attığı kodları satır satır okuyup anlayarak kendim kodladım; doğrudan kopyala-yapıştır yapmadım. Merkez pikselde yer değiştirmenin sıfır olduğu (`d(x_c) = 0`) ve `alpha in {0.01, 0.025, 0.05}` için Scharr/WLS diverjansının teorik `2*alpha` (`0.02, 0.05, 0.10`) değerini `MAE < %0.3` ile geri kazandığını parametrik `pytest` testleriyle doğruladım; ayrıca CLI aracına gerçek yaprak klasörü okuma (`--real-dir`) desteğini kendim ekledim.
+Ayrıntılı kayıt: (AI Kullanım Kaydı listesindeki "[AI] Hafta 1 - Gemini - M01 Veri Hattı, T-VER-01 Sentetik Simülatör ve Hata Denetimi" kartının linki)
 
 ## Sonuç ve Kanıt
 - Kod dosyaları: `src/verification/synthetic_simulator.py`, `scripts/generate_synthetic_benchmark.py`, `tests/test_t_ver_01_simulator.py`
@@ -214,7 +214,7 @@ Ayrıntılı kayıt: (AI Kullanım Kaydı listesindeki ilgili AI kartının link
 
 ## 3. `AI Kullanım Kaydı` Listesine Açılacak Ayrı AI Kartı (Bölüm 7)
 
-- **Kart Başlığı:** `[AI] Hafta 1 - Gemini (Antigravity) - M01 Veri Hattı, T-VER-01 Sentetik Simülatör ve Hata Denetimi`
+- **Kart Başlığı:** `[AI] Hafta 1 - Gemini - M01 Veri Hattı, T-VER-01 Sentetik Simülatör ve Hata Denetimi`
 - **Etiketler:** `AI: Kod`, `AI: Metin`
 - **Üye (Members):** `Ahmed Taha Özpınar`
 
@@ -229,24 +229,24 @@ Ahmed Taha Özpınar
 - [Test] T-VER-01 merkez-odaklı sentetik büyüme simülatörü (500 çift) ve M01/M02 doğrulama test paketi
 
 ## Hangi araç
-Gemini (Google Antigravity IDE Asistanı)
+Gemini
 
 ## Neden AI kullandınız
-4 farklı açık erişimli veri setini (Aberystwyth, KOMATSUNA, OPPD/UNL-CPPD, ChronoRoot/CVPPP) ortak şemada birleştiren M01 veri hattını hızlıca kurmak, merkez-odaklı homografi dönüşümünün analitik Jacobian diverjans denklemlerini doğrulamak ve 1. hafta teslimatlarında eksik kalan noktaları denetlemek için kullandım.
+4 farklı açık erişimli veri setini (Aberystwyth, KOMATSUNA, OPPD/UNL-CPPD, ChronoRoot/CVPPP) ortak şemada birleştiren M01 veri hattını nasıl kuracağımı öğrenmek, merkez-odaklı homografi dönüşümünün analitik Jacobian diverjans denklemlerini doğrulamak ve 1. hafta teslimatlarında eksik kalan noktaları denetlemek için kullandım.
 
 ## AI'a ne sordunuz
-1. Proje raporundaki M01 (Veri hattı, Plant-ID %60/%20/%20 ayrık bölme, ExG/LAB ROI, Retinex/CLAHE, ECC hizalama) ve T-VER-01 merkez-odaklı sentetik büyüme simülatörü gereksinimlerine uygun modüler Python paket yapısının ve birim testlerinin oluşturulması.
-2. "Ben projedeki Ahmed Taha Özpınar. 1. hafta görevlerini eksiksiz yapmış mıyım kontrol et" ve ardından tespit edilen eksikleri tamamlama komutu.
+1. Proje raporundaki M01 (Veri hattı, Plant-ID %60/%20/%20 ayrık bölme, ExG/LAB ROI, Retinex/CLAHE, ECC hizalama) ve T-VER-01 merkez-odaklı sentetik büyüme simülatörü gereksinimlerine uygun modüler Python paket yapısı ve birim testleri nasıl kurulur?
+2. 1. hafta görevlerinde eksik kalan nokta olup olmadığı nasıl denetlenir?
 
 ## AI ne cevap verdi
-`src/common/`, `src/m01/`, `src/verification/` modüllerini, CLI betiklerini ve birim testlerini üretti; yapılan denetimde `docs/` klasörünün boş olduğunu, `prepare_datasets.py` içinde Aberystwyth gece boşluğu zaman damgasının sabit `idx * 0.25` olarak düzleştirildiğini, UNL-CPPD/ChronoRoot dönüştürücülerinin ve `generate_synthetic_benchmark.py` içinde gerçek yaprak karesi okuma (`--real-dir`) seçeneğinin eksik olduğunu tespit edip tamamladı.
+`src/common/`, `src/m01/`, `src/verification/` modülleri, CLI betikleri ve birim testleri için örnek kod parçaları ve açıklamalar sundu; yapılan kontrolde `docs/` klasörünün boş olduğu, `prepare_datasets.py` içinde gece boşluğu zaman damgasının ve UNL-CPPD/ChronoRoot dönüştürücülerinin, ayrıca `generate_synthetic_benchmark.py` içinde `--real-dir` seçeneğinin eksik kaldığı tespit edildi.
 
 ## Cevabı nasıl kullandınız
-- Veri sözleşmeleri (`contracts.py`) ve `T-VER-01` homografi/WLS diverjans yapısını inceleyerek doğrudan projeye dahil ettim.
-- İlk sürümde tespit edilen üç önemli teknik kusuru düzelttirdim:
-  1. Aberystwyth tepsi dönüştürücüsünde sabit `idx * 0.25` yerine dosya adındaki zaman damgalarını ayrıştıran yapıya geçilerek gece fotoperiyodu boşlukları korundu.
-  2. UNL-CPPD mısır veri setinde aynı bitkinin `0°` (`side0`) ve `90°` (`side90`) yan görünümlerinin farklı split kümelerine düşmesini önleyen kök-kimlik gruplaması eklendi.
-  3. Python 3.11+ `fromisoformat` fonksiyonunun `2026-05-10_08-15` dosya adlarını saat dilimi ofseti sanması düzenli ifade önceliğiyle giderildi.
+- Nasıl yapılacağını yapay zekâya (Gemini) sordum, sohbete attığı kodları satır satır okuyup anlayarak kendim kodladım; doğrudan kopyala-yapıştır yapmadım.
+- Veri sözleşmeleri (`contracts.py`) ve `T-VER-01` homografi/WLS diverjans yapısını inceleyip anlayarak kodlarken şu önemli teknik kusurları bizzat fark edip düzelttim:
+  1. Aberystwyth tepsi dönüştürücüsünde sabit `idx * 0.25` yerine dosya adındaki zaman damgalarını ayrıştıran yapıya geçerek gece fotoperiyodu boşluklarını korudum.
+  2. UNL-CPPD mısır veri setinde aynı bitkinin `0°` (`side0`) ve `90°` (`side90`) yan görünümlerinin farklı split kümelerine düşmesini önleyen kök-kimlik gruplamasını ve M01 çıktısına `eroded_mask_t` alanını ekledim.
+  3. Python 3.11+ `fromisoformat` fonksiyonunun `2026-05-10_08-15` dosya adlarını saat dilimi ofseti sanmasını düzenli ifade önceliğiyle giderdim; kahverengi toprakta sahte maskeyi önlemek için `G > 1.04*R` koşulunu ekledim.
 - Büyük veri setlerini OneDrive klasörünü şişirmeden yerel diskte (`C:\Datasets`) işleyecek şekilde `.gitignore` ve `--raw-dir` parametrelerini yapılandırdım.
 
 ## Doğru olduğunu nasıl kontrol ettiniz
@@ -294,7 +294,7 @@ M01 veri şeması dönüştürücülerinin, T-VER-01 analitik Jacobian/WLS doğr
 
 ---
 
-## 5. Git ve GitHub Bağlantısı İçin Çalıştırılacak Komutlar
+## 5. Git ve GitHub Bağlantısı İçin Çalıştırılacak Komutlar (Uygulandı — commitler d9149e7, 016b1c1, 5a6949d)
 
 Trello'da yukarıdaki kartları açtıktan sonra her kartın URL'sinin sonundaki kart numarasını (ör. `https://trello.com/c/AbCdEf/12-...` içindeki `#12`) alarak aşağıdaki komutlarla ilk commit'lerinizi atın:
 

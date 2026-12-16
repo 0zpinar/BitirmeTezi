@@ -24,7 +24,7 @@ Gerçek Süre (saat): 6
 AI Kullanıldı: Evet
 AI Aracı: Gemini
 AI Katkı Oranı: %26-50
-Kanıt Linki: https://github.com/0zpinar/BitirmeTezi/commit/<HAFTA3_COMMIT_1>
+Kanıt Linki: https://github.com/0zpinar/BitirmeTezi/commit/657fb8a76915e7a970d01753da5405872c8ba9df
 
 ## Amaç
 Proje raporunun Bölüm 5.1 Adım 3 (Hafta 3) ve Bölüm 4.2 (`ADR-01`, `ADR-02`, `R02`) hedefleri doğrultusunda; gerçek Aberystwyth `PSI_Tray031` tepsi karelerini (`2560x1920`) 20 ayrı saksı ROI'sine (`380x380`) kırpıp hiçbir parametre değiştirmeden `F01` çapraz genelleme başarısını kanıtlamak, ayrıca çift aşamalı ROI + `2 px` erozyonun sınır diverjans hatasını `>= %40` düşürdüğünü ve `15 dk` düşük `SNR` rejiminde adaptif adım `k` seçiminin (`k=4, 8`) çalıştığını doğrulamak.
@@ -68,7 +68,7 @@ Gerçek Süre (saat): 5
 AI Kullanıldı: Evet
 AI Aracı: Gemini
 AI Katkı Oranı: %26-50
-Kanıt Linki: https://github.com/0zpinar/BitirmeTezi/commit/<HAFTA3_COMMIT_2>
+Kanıt Linki: https://github.com/0zpinar/BitirmeTezi/commit/5f78e3d9143ebf30144bc84288735c50f7ef88e1
 
 ## Amaç
 Proje raporunun Bölüm 7 (`R05` B-Planı ve C-Planı) ile Bölüm 8.2 (3–4. Hafta Teslimatı: 2–3 sayfalık Mimari, ADR ve Çekirdek Algoritma Prototipi Dokümanı) kapsamında; gerçek saksı görüntülerinde `1–2 px` kamera mikro-titremesini alt-piksel düzeyde bastıran `ECC` arka plan hizalamasını iyileştirmek ve `ADR-01..04` kanıtlarını içeren `docs/Hafta3_Mimari_ve_ADR_Kararlari.md` raporunu hazırlamak.

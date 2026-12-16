@@ -58,3 +58,13 @@ def test_save_load_roundtrip(plant, tmp_path):
     save_pair(tmp_path / "x.npz", p)
     q = load_pair(tmp_path / "x.npz")
     assert np.array_equal(p.flow_gt, q.flow_gt) and q.params["scale"] == 1.05
+
+
+if __name__ == "__main__":
+    from pathlib import Path
+    import sys
+
+    import pytest
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+    raise SystemExit(pytest.main([__file__, "-v"]))
