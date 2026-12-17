@@ -82,6 +82,9 @@ def main() -> int:
     ap.add_argument("--bas", type=int, default=0, help="Başlangıç kare numarası")
     ap.add_argument("--son", type=int, default=None, help="Bitiş kare numarası (dahil)")
     ap.add_argument("--deneme", type=int, default=1, choices=[1, 2, 3])
+    ap.add_argument("--oturum", default=None,
+                    help="Oturum saati (UTC), örn. 20:10. Verilmezse en çok kareli oturum seçilir. "
+                         "Günler arası karşılaştırmada hep aynı saati seçmek için kullanılır (gün içi büyüme farkı).")
     ap.add_argument("--yerel-zip-klasoru", type=Path, default=None, help="(Test için) zip'lerin yerel klasörü")
     args = ap.parse_args()
 
@@ -105,7 +108,13 @@ def main() -> int:
         # 2) Oturumlara ayır, en çok kareli (tam tarama) oturumu seç
         oturumlar = oturumlara_ayir(gunun_adlari)
         print(f"\n=== {gun} ({zip_adi}) oturumlar: " + ", ".join(f"{s} -> {len(v)} kare" for s, v in oturumlar.items()))
-        secilen_saat, kareler = max(oturumlar.items(), key=lambda kv: len(kv[1]))
+        if args.oturum is not None:
+            if args.oturum not in oturumlar:
+                print(f"    [UYARI] {gun}: {args.oturum} oturumu yok, atlanıyor.")
+                continue
+            secilen_saat, kareler = args.oturum, oturumlar[args.oturum]
+        else:
+            secilen_saat, kareler = max(oturumlar.items(), key=lambda kv: len(kv[1]))
         son = args.son if args.son is not None else kareler[-1][0]
         secilenler = [(s, a) for s, a in kareler if args.bas <= s <= son and (s - args.bas) % args.adim == 0]
         print(f"    Seçilen oturum {secilen_saat} (UTC), her {args.adim} karede bir -> {len(secilenler)} kare indirilecek")

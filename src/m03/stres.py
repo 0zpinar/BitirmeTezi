@@ -26,6 +26,27 @@ def gunluk_buyume_hizi(alanlar: list[float] | np.ndarray) -> np.ndarray:
     return a[1:] / a[:-1] - 1.0
 
 
+
+def gunluk_buyume_miktari(alanlar: list[float] | np.ndarray, gunler: list[int] | None = None) -> np.ndarray:
+    """Ardışık ölçümler arasında GÜNDE kaç piksel büyüdüğü: (bugün - dün) / gün farkı.
+
+    Neden (Hafta 7, Deneme 3): Yüzde büyüme bitkinin boyuna bağlı; küçük bitki yüzde olarak hep daha
+    hızlı büyür. Boyları farklı iki bitkiyi yüzdeyle karşılaştırmak kuraklık öncesinde yanlış alarm verdi.
+    Piksel olarak büyüme miktarında bu sorun görülmedi.
+
+    Örnek: dün 100, bugün 110 piksel -> 10. gunler verilirse (ör. [0, 1, 3]) iki günlük aralık ikiye bölünür.
+    """
+    a = np.asarray(alanlar, dtype=float)
+    if a.ndim != 1 or len(a) < 2:
+        raise ValueError("En az iki günlük alan gerekli.")
+    if not np.all(np.isfinite(a)) or np.any(a <= 0):
+        raise ValueError("Alanlar pozitif ve sonlu olmalı (0, negatif veya NaN alan olmaz).")
+    g = np.arange(len(a), dtype=float) if gunler is None else np.asarray(gunler, dtype=float)
+    if g.shape != a.shape or np.any(np.diff(g) <= 0):
+        raise ValueError("gunler alanlarla aynı uzunlukta ve artan olmalı.")
+    return np.diff(a) / np.diff(g)
+
+
 def stres_alarmi(
     hiz_susuz: np.ndarray,
     hiz_kontrol: np.ndarray,

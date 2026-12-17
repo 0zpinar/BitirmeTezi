@@ -82,6 +82,8 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="Mısır bitkilerinin günlük alanını ve canlılık ölçüsünü çıkarır.")
     ap.add_argument("--gunler", nargs="+", required=True)
     ap.add_argument("--deneme", type=int, default=1)
+    ap.add_argument("--aralik", type=int, default=40,
+                    help="Kameranın dikey tarama döngüsü (kare). Deneme 1: 40, Deneme 3: 29")
     args = ap.parse_args()
 
     ham = PROJECT_ROOT / "data" / "raw" / "misir" / f"trial{args.deneme:03d}"
@@ -91,7 +93,7 @@ def main() -> int:
     satirlar = []
 
     for gun in args.gunler:
-        griler = duraklari_oku(ham / gun)
+        griler = duraklari_oku(ham / gun, aralik=args.aralik)
         if len(griler) < 2:
             print(f"[UYARI] {gun}: durak kareleri yok, atlanıyor.")
             continue
@@ -119,7 +121,7 @@ def main() -> int:
         print(f"{gun}: gövdeler x={govdeler}  alanlar={[r['alan_px'] for r in satirlar[-4:]]}  "
               f"canlılık={[r['canlilik'] for r in satirlar[-4:]]}")
 
-    csv_yolu = cikti / "olcum_bitki_gunluk.csv"
+    csv_yolu = cikti / f"olcum_bitki_gunluk_trial{args.deneme:03d}.csv"
     with open(csv_yolu, "w", newline="", encoding="utf-8") as f:
         w = csv.DictWriter(f, fieldnames=list(satirlar[0]))
         w.writeheader()
@@ -146,9 +148,9 @@ def main() -> int:
     for ax in (ax1, ax2):
         ax.grid(alpha=0.3)
         ax.legend(fontsize=8)
-    fig.suptitle("NC State mısır kuraklık seti – Deneme 1 (her gün bir tam tarama)")
+    fig.suptitle(f"NC State mısır kuraklık seti – Deneme {args.deneme} (her gün bir tam tarama)")
     fig.tight_layout()
-    grafik = cikti / "olcum_grafik.png"
+    grafik = cikti / f"olcum_grafik_trial{args.deneme:03d}.png"
     fig.savefig(grafik, dpi=130)
     print(f"[TAMAM] Grafik: {grafik}")
     return 0

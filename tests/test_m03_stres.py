@@ -3,8 +3,7 @@
 import numpy as np
 import pytest
 
-from m03.stres import gunluk_buyume_hizi, renk_alarmi, stres_alarmi
-
+from m03.stres import gunluk_buyume_hizi, gunluk_buyume_miktari, renk_alarmi, stres_alarmi
 
 def test_buyume_hizi_basit():
     # 100 -> 110 -> 121: her gün %10
@@ -57,3 +56,32 @@ def test_renk_alarmi_sararma_gununu_bulur():
     susuz = np.array([0.40, 0.40, 0.40, 0.40, 0.40, 0.36, 0.35, 0.34])  # 5. günden itibaren %10 düşük
     assert renk_alarmi(susuz, kontrol, esik=0.05, ust_uste=2) == 6
     assert renk_alarmi(kontrol, kontrol) is None
+
+
+
+
+def test_buyume_miktari_basit():
+    # 100 -> 110 -> 125: önce 10, sonra 15 piksel büyüdü
+    assert np.allclose(gunluk_buyume_miktari([100, 110, 125]), [10, 15])
+
+
+def test_buyume_miktari_eksik_gun_bolunur():
+    # Günler 0, 1, 3 (2. gün eksik): son aralık iki gün -> 20 piksel / 2 gün = günde 10
+    assert np.allclose(gunluk_buyume_miktari([100, 110, 130], gunler=[0, 1, 3]), [10, 10])
+
+
+def test_buyume_miktari_bozuk_girdi_hata_verir():
+    with pytest.raises(ValueError):
+        gunluk_buyume_miktari([100, 0, 120])
+    with pytest.raises(ValueError):
+        gunluk_buyume_miktari([100, 110], gunler=[1, 1])
+
+
+def test_piksel_yontemi_boy_farkinda_yanlis_alarm_vermez():
+    # Deneme 3'teki durum: büyük ve küçük bitki her gün AYNI miktarda (+7000 piksel) büyüyor, ikisi de sağlıklı.
+    buyuk = [36000, 43000, 50000, 57000]
+    kucuk = [15000, 22000, 29000, 36000]
+    # Yüzde yöntemi küçük bitkiyi "hızlı" sanıyor -> yanlış alarm
+    assert stres_alarmi(gunluk_buyume_hizi(buyuk), gunluk_buyume_hizi(kucuk)) is not None
+    # Piksel yöntemi doğru: alarm yok
+    assert stres_alarmi(gunluk_buyume_miktari(buyuk), gunluk_buyume_miktari(kucuk)) is None
