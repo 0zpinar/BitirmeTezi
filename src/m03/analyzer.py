@@ -48,8 +48,8 @@ class KinematicAnalyzer(KinematicAnalyzerBase):
             )
 
         # 2) Haritalar: büyüme (diverjans) ve dönme (curl, sözleşmeye göre mutlak değer)
-        div = compute_divergence(flow, m02_out.dt_hours, self.sigma)
-        curl = np.abs(compute_curl(flow, m02_out.dt_hours, self.sigma)).astype(np.float32)
+        div = compute_divergence(flow, m02_out.dt_hours, self.sigma, mask=m01_out.mask_t)
+        curl = np.abs(compute_curl(flow, m02_out.dt_hours, self.sigma, mask=m01_out.mask_t)).astype(np.float32)
 
         # 3) Güvenilir pikseller: kenarı 2 px daraltılmış yaprak içi (ADR-01) VE M02'nin güvendiği yerler
         yaprak = m01_out.mask_t > 0

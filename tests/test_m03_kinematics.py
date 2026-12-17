@@ -6,6 +6,7 @@ Sorumlu: Sinan Kabak
 
 import numpy as np
 import pytest
+from scipy.ndimage import binary_erosion
 
 from m03.kinematics import compute_curl, compute_divergence
 
@@ -85,6 +86,37 @@ def test_negatif_sigma_hata_verir():
         compute_divergence(np.zeros((H, W, 2)), sigma=-1)
         
 
+
+def _genisleyen_disk(s=0.02, r=20, n=64):
+    """Disk şeklinde yaprak: içeride her yöne düzgün büyüme (gerçek div = 2s), dışarıda toprak (0)."""
+    yy, xx = np.mgrid[0:n, 0:n].astype(np.float64)
+    dx, dy = xx - n / 2, yy - n / 2
+    mask = dx**2 + dy**2 <= r**2
+    flow = np.zeros((n, n, 2))
+    flow[..., 0] = np.where(mask, s * dx, 0.0)
+    flow[..., 1] = np.where(mask, s * dy, 0.0)
+    return flow, mask
+
+
+def test_maskeli_yumusatma_kenarda_buyumeyi_kucultmez():
+    # Yaprak kenarındaki 3 piksellik bant: eski yumuşatma burada toprağın sıfırını da katıyordu
+    flow, mask = _genisleyen_disk()
+    kenar = mask & ~binary_erosion(mask, iterations=3)
+    eski = np.median(compute_divergence(flow, 1.0, sigma=2.0)[kenar])
+    yeni = np.median(compute_divergence(flow, 1.0, sigma=2.0, mask=mask)[kenar])
+    assert eski < 0.8 * 0.04                 # eski yöntem kenarda büyümeyi belirgin küçük buluyor
+    assert abs(yeni - 0.04) < 0.05 * 0.04    # maskeli yöntem gerçek değere %5 içinde
+
+
+def test_maske_verilmezse_sonuc_degismez():
+    flow, mask = _genisleyen_disk()
+    assert np.array_equal(compute_divergence(flow, 1.0, 2.0), compute_divergence(flow, 1.0, 2.0, mask=None))
+
+
+def test_maske_boyutu_uyusmazsa_hata_verir():
+    flow, _ = _genisleyen_disk()
+    with pytest.raises(ValueError):
+        compute_divergence(flow, 1.0, 2.0, mask=np.ones((10, 10), bool))
 
 if __name__ == "__main__":
     from pathlib import Path
