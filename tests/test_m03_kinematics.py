@@ -84,3 +84,13 @@ def test_negatif_sigma_hata_verir():
     with pytest.raises(ValueError):
         compute_divergence(np.zeros((H, W, 2)), sigma=-1)
         
+
+
+if __name__ == "__main__":
+    from pathlib import Path
+    import sys
+
+    import pytest
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+    raise SystemExit(pytest.main([__file__, "-v"]))

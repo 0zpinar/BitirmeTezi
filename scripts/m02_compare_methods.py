@@ -16,7 +16,10 @@ import sys
 import time
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(PROJECT_ROOT / "src"))
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 from m02.compare import (CONFIGS, build_benchmark, method_tests, run_comparison,  # noqa: E402
                          summary_markdown)
 
@@ -38,7 +41,7 @@ def main():
     ap.add_argument("--threads", type=int, default=1,
                     help="OpenCV iş parçacığı sayısı (tüm yöntemler için aynı)")
     ap.add_argument("--quick", action="store_true", help="yalnızca 3 senaryo + örtüşme")
-    ap.add_argument("--out", default="outputs/m02/karsilastirma")
+    ap.add_argument("--out", default=str(PROJECT_ROOT / "outputs" / "m02" / "karsilastirma"))
     args = ap.parse_args()
 
     scen = ["temel", "isik_global", "buyuk_hareket"] if args.quick else None

@@ -85,3 +85,13 @@ def test_piksel_yontemi_boy_farkinda_yanlis_alarm_vermez():
     assert stres_alarmi(gunluk_buyume_hizi(buyuk), gunluk_buyume_hizi(kucuk)) is not None
     # Piksel yöntemi doğru: alarm yok
     assert stres_alarmi(gunluk_buyume_miktari(buyuk), gunluk_buyume_miktari(kucuk)) is None
+
+    
+if __name__ == "__main__":
+    from pathlib import Path
+    import sys
+
+    import pytest
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+    raise SystemExit(pytest.main([__file__, "-v"]))

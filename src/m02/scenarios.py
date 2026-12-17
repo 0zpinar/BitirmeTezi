@@ -14,8 +14,8 @@ from dataclasses import replace
 import cv2
 import numpy as np
 
-from .procedural import rosette
-from .synth import GrowthParams, make_pair
+from m02.procedural import rosette
+from m02.synth import GrowthParams, make_pair
 
 
 def _shadow(img, rng, strength=0.35):

@@ -75,6 +75,28 @@ def segment_plant_roi(
             gray = np.clip(gray, 0, 255).astype(np.uint8)
         blur = cv2.GaussianBlur(gray, (5, 5), 0)
         _, binary = cv2.threshold(blur, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+        # ChronoRoot 2.0 arkadan aydınlatmalı parlak agar Petri plakası tespiti:
+        # Otsu ön-plan oranı > %45 ise parlak bölge arka plan (agar jeli), fideler ise agar içinde koyu silüettir.
+        fg_ratio = float(np.count_nonzero(binary)) / float(max(binary.size, 1))
+        if fg_ratio > 0.45:
+            # İçerdeki koyu fide deliklerini doldurarak sağlam agar plaka sınırını çıkar, ardından dış çerçeveden aşındır
+            filled_plate = np.zeros_like(binary)
+            cnts_p, _ = cv2.findContours(binary, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+            if cnts_p:
+                cv2.drawContours(filled_plate, cnts_p, -1, 255, thickness=-1)
+            else:
+                filled_plate = binary.copy()
+            margin_px = max(6, int(round(0.03 * min(h, w))))
+            k_plate = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * margin_px + 1, 2 * margin_px + 1))
+            plate_interior = cv2.erode(filled_plate, k_plate, iterations=1) > 0
+            if int(np.count_nonzero(plate_interior)) >= 64:
+                local_bg = _gaussian_illumination_envelope(
+                    blur.astype(np.float32), sigma=max(12.0, 0.02 * float(min(h, w)))
+                )
+                dark_diff = np.clip(local_bg - blur.astype(np.float32), 0.0, 255.0)
+                p96 = float(np.percentile(dark_diff[plate_interior], 96.0))
+                thr_dark = max(10.0, p96)
+                binary = np.where(plate_interior & (dark_diff >= thr_dark), 255, 0).astype(np.uint8)
     else:
         rgb_f = img.astype(np.float32)
         r, g, b = rgb_f[..., 0], rgb_f[..., 1], rgb_f[..., 2]

@@ -15,7 +15,11 @@ import cv2
 import numpy as np
 import pandas as pd
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(PROJECT_ROOT / "src"))
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+from m01.schema import safe_imwrite  # noqa: E402
 from m02.flow import forward_backward_reliability, timed_flow  # noqa: E402
 from m02.metrics import epe_map, eval_mask, evaluate  # noqa: E402
 from m02.synth import load_pair  # noqa: E402
@@ -44,14 +48,31 @@ def label(img, text):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--data", default="data/synthetic_benchmark/m02")
+    ap.add_argument("--data", default=str(PROJECT_ROOT / "data" / "synthetic_benchmark" / "m02"))
     ap.add_argument("--split", default="test")
     ap.add_argument("--methods", default="farneback,tvl1")
-    ap.add_argument("--out", default="outputs/m02")
+    ap.add_argument("--out", default=str(PROJECT_ROOT / "outputs" / "m02"))
     args = ap.parse_args()
 
     data, out = Path(args.data), Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
+    if not (data / "index.csv").exists():
+        import subprocess
+
+        print(f"[BİLGİ] {data / 'index.csv'} bulunamadı; örnek yapay veri kümesi üretiliyor...")
+        subprocess.run(
+            [
+                sys.executable,
+                str(PROJECT_ROOT / "scripts" / "m02_generate_dataset.py"),
+                "--out",
+                str(data),
+                "--n-plants",
+                "10",
+                "--pairs-per-plant",
+                "4",
+            ],
+            check=True,
+        )
     idx = pd.read_csv(data / "index.csv")
     idx = idx[idx.split == args.split]
     methods = args.methods.split(",")
@@ -83,7 +104,7 @@ def main():
     by_shake = df.groupby(["method", "shake"]).agg(epe=("epe", "mean"), n=("epe", "size"))
 
     target = 1.25
-    with open(out / "summary.md", "w") as f:
+    with open(out / "summary.md", "w", encoding="utf-8") as f:
         f.write(f"# M02 yapay büyüme deneyi — küme: {args.split}, {len(idx)} çift\n\n")
         f.write("## Yönteme göre\n\n" + by_m.round(3).to_markdown() + "\n\n")
         for m in methods:
@@ -109,8 +130,8 @@ def main():
             label(flow_to_color(flow, mm), f"{m}"),
             label(heat(e), f"EPE {e[em].mean():.2f}px")]))
     if tiles:
-        cv2.imwrite(str(out / "examples.png"), np.vstack(tiles))
-    print((out / "summary.md").read_text())
+        safe_imwrite(out / "examples.png", np.vstack(tiles))
+    print((out / "summary.md").read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

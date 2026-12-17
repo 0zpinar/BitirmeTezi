@@ -41,7 +41,11 @@ sys.path.insert(0, str(PROJECT_ROOT / "src"))
 
 from common.contracts import Modality  # noqa: E402
 from common.errors import CorruptInputError  # noqa: E402
-from m01.drought_pipeline import embed_variable_crops_on_fixed_canvas  # noqa: E402
+from m01.drought_pipeline import (  # noqa: E402
+    align_sideview_top_shelf_subpixel,
+    embed_variable_crops_on_fixed_canvas,
+    segment_ngb_maize_roi,
+)
 from m01.schema import (  # noqa: E402
     PlantSequenceLoader,
     parse_timestamp_to_hours,
@@ -106,6 +110,20 @@ DATASET_REGISTRY: dict[str, BenchmarkDatasetSpec] = {
         sampling_period_hours=0.25,
         modality="NIR",
         notes="HuggingFace/GigaDB üzerinden indirilen 15 dk NIR sirkadiyen büyüme videoları ve CVPPP A1-A4 rozet maskeleri.",
+    ),
+    "maize_sideview": BenchmarkDatasetSpec(
+        key="maize_sideview",
+        title="NC State Maize Drought Stress Side-View Time-Lapse (Zenodo 10991581 — R04/UNL-CPPD Gerçek Yan-Görünüm Karşılığı)",
+        doi_or_portal="https://doi.org/10.5281/zenodo.10991581 | https://zenodo.org/records/10991581",
+        direct_archive_url="https://zenodo.org/api/records/10991581/files/Trial001_1.zip/content",
+        approx_size_gb=17.0,
+        sampling_period_hours=24.0,
+        modality="RGB",
+        notes=(
+            "plantvision.unl.edu/dataset portalının HTTP 404 döndürmesi nedeniyle Rapor Bölüm 2.1 Grup 3 açık arşiv "
+            "stratejisi uyarınca gerçek çok-günlü mısır kuraklık yan-görünüm serisi olarak Zenodo 10991581 "
+            "(Trial001, 4 mısır x 10 gün, 2020-10-14..2020-10-23, NGB yan kamera) HTTP-Range ile standart M01 şemasına aktarılır."
+        ),
     ),
 }
 
@@ -694,6 +712,264 @@ def convert_chronoroot_cvppp(
     return sorted(converted_ids)
 
 
+def _phase_shift_gray(a: np.ndarray, b: np.ndarray) -> tuple[float, float, float]:
+    """İki gri kare arasındaki Hanning pencereli faz korelasyonu kaymasını (dx, dy, güç) döndürür."""
+    af = cv2.GaussianBlur(a.astype(np.float32), (5, 5), 0.0)
+    bf = cv2.GaussianBlur(b.astype(np.float32), (5, 5), 0.0)
+    win = cv2.createHanningWindow(af.shape[::-1], cv2.CV_32F)
+    (dx, dy), power = cv2.phaseCorrelate(af, bf, win)
+    return float(dx), float(dy), float(power)
+
+
+def _stitch_maize_strip_panorama_in_memory(
+    bgr_stops: dict[int, np.ndarray],
+) -> tuple[np.ndarray, dict[int, int]]:
+    """Seyrek kamera durak karelerinden bellek içi faz korelasyonlu yan-görünüm mısır panoraması kurar."""
+    order = sorted(bgr_stops.keys())
+    grays = {s: cv2.cvtColor(bgr_stops[s], cv2.COLOR_BGR2GRAY) for s in order}
+    h, w = bgr_stops[order[0]].shape[:2]
+
+    signed_dx: list[float] = []
+    for a, b in zip(order, order[1:]):
+        dx, _, pwr = _phase_shift_gray(grays[a], grays[b])
+        if pwr < 0.06 or abs(dx) < 5.0 or abs(dx) > w * 0.45:
+            dx = -float(b - a) * 1.12
+        signed_dx.append(dx)
+
+    if float(np.mean(signed_dx)) > 0.0:
+        order = order[::-1]
+        signed_dx = [-d for d in signed_dx[::-1]]
+
+    steps = [abs(d) for d in signed_dx]
+    positions = [0] + list(np.cumsum(steps).round().astype(int))
+    canvas = np.zeros((h, positions[-1] + w, 3), dtype=np.uint8)
+    mid = w // 2
+    centers = [pos + mid for pos in positions]
+    bounds = [0] + [(a + b) // 2 for a, b in zip(centers, centers[1:])] + [positions[-1] + w]
+
+    for idx, stop_id in enumerate(order):
+        p0, p1 = bounds[idx], bounds[idx + 1]
+        x0, x1 = p0 - positions[idx], p1 - positions[idx]
+        canvas[:, p0:p1] = bgr_stops[stop_id][:, x0:x1]
+
+    return canvas, {s: pos + mid for s, pos in zip(order, positions)}
+
+
+def _detect_4_maize_stems_x(mask_bin: np.ndarray, num_plants: int = 4) -> list[int]:
+    """Yan-görünüm mısır panoramasında alt gövde bandından (y: %60..%85) 4 bitkinin yatay merkezini bulur."""
+    h, w = mask_bin.shape[:2]
+    band = mask_bin[int(h * 0.60) : int(h * 0.85)]
+    profile = cv2.GaussianBlur(
+        band.sum(axis=0).astype(np.float32).reshape(1, -1), (0, 0), sigmaX=max(6.0, w / 180.0)
+    ).ravel()
+    min_gap = w // (num_plants * 2)
+    peaks: list[int] = []
+    for x in np.argsort(profile)[::-1]:
+        xi = int(x)
+        if all(abs(xi - p) >= min_gap for p in peaks):
+            peaks.append(xi)
+        if len(peaks) == num_plants:
+            break
+    if len(peaks) < num_plants:
+        # Yedek: Eşit aralıklı 4 gövde merkezi
+        peaks = [int(round((k + 0.5) * w / num_plants)) for k in range(num_plants)]
+    return sorted(peaks)
+
+
+def download_and_convert_zenodo_maize_sideview(
+    output_dataset_dir: Path,
+    splits_dir: Path | None = None,
+    days: list[str] | None = None,
+    stop_step: int = 160,
+    scale_factor: float = 0.45,
+) -> list[str]:
+    """Hafta 7 (M01/R04): Zenodo 10991581 Trial001 gerçek yan-görünüm mısır kuraklık serisini M01 şemasına aktarır.
+
+    17 GB arşivin tamamını indirmeden HTTP-Range ile yalnızca seçili günlük durak karelerini bellek içinde
+    okur; kadraj ihlali/düşük korelasyonlu kareleri komşu durakla (`s ± 40`) telafi eder (`Q02`), sabit
+    1:1 ölçekli bitki pencerelerini kesip üst raf bandından (`R05`) hizalayarak `data/processed/maize_sideview_real/`
+    altına standart `M01` şemasında yazar.
+    """
+    from m01.splitter import PlantSplitManifest
+
+    day_to_zip: list[tuple[str, str]] = [
+        ("2020-10-14", "Trial001_1.zip"),
+        ("2020-10-15", "Trial001_1.zip"),
+        ("2020-10-16", "Trial001_2.zip"),
+        ("2020-10-17", "Trial001_2.zip"),
+        ("2020-10-18", "Trial001_3.zip"),
+        ("2020-10-19", "Trial001_3.zip"),
+        ("2020-10-20", "Trial001_4.zip"),
+        ("2020-10-21", "Trial001_4.zip"),
+        ("2020-10-22", "Trial001_5.zip"),
+        ("2020-10-23", "Trial001_5.zip"),
+    ]
+    if days is not None:
+        day_set = set(days)
+        day_to_zip = [(d, z) for d, z in day_to_zip if d in day_set]
+
+    pic_re = re.compile(r"pic_(\d{4}-\d{2}-\d{2})T(\d{2})_(\d{2})_[\d_]+Z_(\d+)\.jpg$")
+    zenodo_tpl = "https://zenodo.org/api/records/10991581/files/{zname}/content"
+    plant_specs = [
+        ("maize_t01_p01_control", "control"),
+        ("maize_t01_p02_drought", "drought"),
+        ("maize_t01_p03_control", "control"),
+        ("maize_t01_p04_drought", "drought"),
+    ]
+
+    zips_grouped: dict[str, list[str]] = {}
+    for d_str, z_name in day_to_zip:
+        zips_grouped.setdefault(z_name, []).append(d_str)
+
+    day_panoramas: list[tuple[str, str, np.ndarray]] = []
+    for z_name, z_days in zips_grouped.items():
+        url = zenodo_tpl.format(zname=z_name)
+        print(f"[İNDİRİLİYOR] Zenodo 10991581 ({z_name}) HTTP-Range ile okunuyor -> günler: {z_days}", flush=True)
+        with zipfile.ZipFile(io.BufferedReader(_HTTPRangeStream(url), buffer_size=131072)) as zf:
+            all_names = [i.filename for i in zf.infolist() if not i.is_dir() and i.filename.lower().endswith(".jpg")]
+            for d_str in z_days:
+                sessions: dict[str, dict[int, str]] = {}
+                for fn in all_names:
+                    m = pic_re.search(fn)
+                    if not m or m.group(1) != d_str:
+                        continue
+                    sess = f"{m.group(2)}:{m.group(3)}"
+                    seq_no = int(m.group(4))
+                    sessions.setdefault(sess, {})[seq_no] = fn
+                if not sessions:
+                    print(f"  [UYARI] {d_str} oturumu bulunamadı, atlanıyor.", flush=True)
+                    continue
+                best_sess, fdict = max(sessions.items(), key=lambda kv: len(kv[1]))
+                target_stops = list(range(0, 1081, max(40, int(stop_step))))
+                if 1040 not in target_stops and 1040 in fdict:
+                    target_stops.append(1040)
+
+                def _read_stop_checked(stop_idx: int) -> np.ndarray | None:
+                    candidates = [stop_idx, stop_idx + 40, stop_idx - 40, stop_idx + 80]
+                    for cand in candidates:
+                        if cand not in fdict:
+                            continue
+                        raw_b = zf.read(fdict[cand])
+                        bgr = cv2.imdecode(np.frombuffer(raw_b, np.uint8), cv2.IMREAD_COLOR)
+                        if bgr is None:
+                            continue
+                        # Q02 fail-safe: kadraja kişi/gölge girmesi durumunda aşırı karanlık veya anomali alanı ele
+                        mask_chk, _ = segment_ngb_maize_roi(bgr, color_order="BGR")
+                        area_ratio = float(np.count_nonzero(mask_chk)) / float(mask_chk.size)
+                        if 0.015 <= area_ratio <= 0.38 and float(np.mean(bgr)) >= 35.0:
+                            return bgr
+                    # Yedek: ilk mevcut kareyi döndür
+                    if stop_idx in fdict:
+                        return cv2.imdecode(np.frombuffer(zf.read(fdict[stop_idx]), np.uint8), cv2.IMREAD_COLOR)
+                    return None
+
+                bgr_stops: dict[int, np.ndarray] = {}
+                for s_idx in target_stops:
+                    im = _read_stop_checked(s_idx)
+                    if im is not None:
+                        bgr_stops[s_idx] = im
+
+                if len(bgr_stops) < 3:
+                    continue
+                pano_bgr, _ = _stitch_maize_strip_panorama_in_memory(bgr_stops)
+                iso_ts = f"{d_str}T{best_sess}:00"
+                day_panoramas.append((d_str, iso_ts, pano_bgr))
+                print(f"  -> {d_str} ({best_sess} UTC): {len(bgr_stops)} durak -> panorama {pano_bgr.shape[1]}x{pano_bgr.shape[0]}", flush=True)
+
+    if len(day_panoramas) < 2:
+        raise CorruptInputError("Zenodo 10991581 mısır serisinden en az 2 günlük panorama oluşturulamadı.")
+
+    # Gün-0 referansından 4 gövde merkezini sabitle ve tüm günleri üst lamba rafından alt-piksel hizala
+    ref_day_str, _, ref_pano = day_panoramas[0]
+    ref_mask0, _ = segment_ngb_maize_roi(ref_pano, color_order="BGR")
+    stems_x = _detect_4_maize_stems_x(ref_mask0, num_plants=4)
+    print(f"  -> Gün-0 ({ref_day_str}) sabit gövde merkezleri x={stems_x}", flush=True)
+
+    pano_h, ref_w = ref_pano.shape[:2]
+    crop_w = 640
+    crop_h = min(1120, pano_h)
+    y0_crop = max(0, pano_h - crop_h)
+    out_w = max(64, int(round(crop_w * scale_factor)))
+    out_h = max(64, int(round(crop_h * scale_factor)))
+
+    per_plant_bgrs: dict[str, list[np.ndarray]] = {pid: [] for pid, _ in plant_specs}
+    per_plant_masks: dict[str, list[np.ndarray]] = {pid: [] for pid, _ in plant_specs}
+    per_plant_refs: dict[str, np.ndarray] = {}
+    elapsed_hours: list[float] = []
+    iso_list: list[str] = []
+
+    ref_dt: datetime | None = None
+    for day_idx, (d_str, iso_ts, pano_bgr) in enumerate(day_panoramas):
+        hrs, ref_dt = parse_timestamp_to_hours(iso_ts, ref_dt)
+        elapsed_hours.append(round(float(hrs), 4))
+        iso_list.append(iso_ts)
+
+        cur_h, cur_w = pano_bgr.shape[:2]
+        # Günler arası panorama genişlik farkına karşı gövdeleri üst raf + yerel gövde çıpası ile eşle
+        cur_mask, _ = segment_ngb_maize_roi(pano_bgr, color_order="BGR")
+        cur_stems = _detect_4_maize_stems_x(cur_mask, num_plants=4)
+        for p_idx, (pid, _) in enumerate(plant_specs):
+            # Gün-0 gövde konumunu referans al; yatayda küçük tarama kayması varsa (±90 px) takip et
+            anchor_x = stems_x[p_idx]
+            if p_idx < len(cur_stems) and abs(cur_stems[p_idx] - anchor_x) <= 110:
+                cx = cur_stems[p_idx]
+            else:
+                cx = int(round(anchor_x * (cur_w / max(ref_w, 1))))
+
+            x0 = int(np.clip(cx - crop_w // 2, 0, max(0, cur_w - crop_w)))
+            x1 = min(cur_w, x0 + crop_w)
+            patch = pano_bgr[y0_crop : y0_crop + crop_h, x0:x1]
+            if patch.shape[1] < crop_w or patch.shape[0] < crop_h:
+                patch = cv2.copyMakeBorder(
+                    patch,
+                    0,
+                    max(0, crop_h - patch.shape[0]),
+                    0,
+                    max(0, crop_w - patch.shape[1]),
+                    cv2.BORDER_REPLICATE,
+                )
+            scaled_bgr = cv2.resize(patch, (out_w, out_h), interpolation=cv2.INTER_AREA)
+
+            if day_idx == 0:
+                per_plant_refs[pid] = scaled_bgr
+                aligned_bgr = scaled_bgr
+            else:
+                aligned_bgr, _, _ = align_sideview_top_shelf_subpixel(
+                    per_plant_refs[pid], scaled_bgr, shelf_ratio=0.12, max_shift_px=24.0
+                )
+
+            m_bin, _ = segment_ngb_maize_roi(aligned_bgr, color_order="BGR")
+            per_plant_bgrs[pid].append(aligned_bgr)
+            per_plant_masks[pid].append((m_bin > 0).astype(np.uint8) * 255)
+
+    out_root = Path(output_dataset_dir)
+    for pid, cond in plant_specs:
+        write_standard_plant_sequence(
+            plant_dir=out_root / pid,
+            rgb_frames=per_plant_bgrs[pid],
+            elapsed_hours=elapsed_hours,
+            timestamps_iso=iso_list,
+            mask_frames=per_plant_masks[pid],
+            condition=cond,
+        )
+
+    if splits_dir is not None:
+        # Kesinlikle veri sızıntısız (verify_no_leakage geçen) ayrım:
+        # Merkez güvenilir kuraklık/kontrol çifti (p02_drought, p03_control) ayrılmış nihai test kümesinde tutulur.
+        manifest = PlantSplitManifest(
+            dataset_name="maize_sideview_real",
+            seed=42,
+            ratios=(0.25, 0.25, 0.50),
+            dev=["maize_t01_p01_control"],
+            val=["maize_t01_p04_drought"],
+            test=["maize_t01_p02_drought", "maize_t01_p03_control"],
+        )
+        manifest.verify_no_leakage()
+        save_split_manifest(manifest, Path(splits_dir) / "maize_sideview_real_split.json")
+
+    return [pid for pid, _ in plant_specs]
+
+
 def verify_dataset_directory(
     processed_dataset_dir: Path,
     expected_period_hours: float = 0.25,
@@ -1022,6 +1298,8 @@ def main() -> int:
                 "images_and_annotations/PSI_Tray031/tv/PSI_Tray031_2016-01-05--20-20-20_top.png",
                 "images_and_annotations/PSI_Tray031/tv/PSI_Tray031_2016-01-05--20-50-09_top.png",
                 "images_and_annotations/PSI_Tray031/tv/PSI_Tray031_2016-01-06--09-12-57_top.png",
+                "images_and_annotations/PSI_Tray031/tv/PSI_Tray031_2016-01-06--09-26-40_top.png",
+                "images_and_annotations/PSI_Tray031/tv/PSI_Tray031_2016-01-06--20-29-35_top.png",
                 "images_and_annotations/PSI_Tray031/tv/PSI_Tray031_2016-01-06--20-59-27_top.png",
                 "images_and_annotations/PSI_Tray031/tv/gt/PSI_Tray031_2016-01-05--20-50-09_top_gt.png",
                 "images_and_annotations/PSI_Tray031/tv/gt/PSI_Tray031_2016-01-06--20-59-27_top_gt.png",
@@ -1125,6 +1403,13 @@ def main() -> int:
             print(f"[TAMAM] ChronoRoot 2.0 NIR dizileri indirildi ({len(png_entries)} kare): {extract_dir}")
             return 0
 
+        if args.download == "maize_sideview":
+            dst_dir = args.out_dir / "processed" / "maize_sideview_real"
+            splits_dir = args.out_dir / "splits"
+            pids = download_and_convert_zenodo_maize_sideview(dst_dir, splits_dir=splits_dir)
+            print(f"[TAMAM] Zenodo 10991581 gerçek yan-görünüm mısır serileri hazır ({len(pids)} bitki): {dst_dir}")
+            return 0
+
         if not spec.direct_archive_url:
             raise CorruptInputError(f"{spec.key} için doğrudan indirme URL'si tanımlı değil: {spec.doi_or_portal}")
         archive_path = args.raw_dir / f"{spec.key}.zip"
@@ -1148,6 +1433,9 @@ def main() -> int:
             pids = convert_komatsuna_rgbd(src_dir, dst_dir, splits_dir=splits_dir)
         elif args.convert == "oppd_unl":
             pids = convert_oppd_unl_drought(src_dir, dst_dir, splits_dir=splits_dir)
+        elif args.convert == "maize_sideview":
+            dst_dir = args.out_dir / "processed" / "maize_sideview_real"
+            pids = download_and_convert_zenodo_maize_sideview(dst_dir, splits_dir=splits_dir)
         else:
             pids = convert_chronoroot_cvppp(src_dir, dst_dir, splits_dir=splits_dir)
         print(f"[TAMAM] {args.convert} veri setinden {len(pids)} dizi standart şemaya aktarıldı -> {dst_dir}")

@@ -365,3 +365,13 @@ def test_week4_adr03_depth_anchoring_and_transparent_timeseries_runner(tmp_path:
     assert len(res.valid_outputs) == 1
     assert np.isclose(res.reference_z0_mm, 515.0, atol=3.0)
     assert np.isclose(res.valid_outputs[0][1].diagnostics["sequence_z0_mm"], res.reference_z0_mm)
+
+
+if __name__ == "__main__":
+    from pathlib import Path
+    import sys
+
+    import pytest
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+    raise SystemExit(pytest.main([__file__, "-v"]))

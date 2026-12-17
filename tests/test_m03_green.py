@@ -64,3 +64,13 @@ def test_hatali_girdide_hata_verir():
         green_check(ok_haritasi(np.zeros((H, W)), np.zeros((H, W))), np.zeros((H, W), bool))   # boş maske
     with pytest.raises(ValueError):
         compute_boundary_flux(ok_haritasi(np.zeros((H, W)), np.zeros((H, W))), np.ones((50, 50), bool))
+
+
+if __name__ == "__main__":
+    from pathlib import Path
+    import sys
+
+    import pytest
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+    raise SystemExit(pytest.main([__file__, "-v"]))

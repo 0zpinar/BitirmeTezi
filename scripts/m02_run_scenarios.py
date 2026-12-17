@@ -16,7 +16,10 @@ import cv2
 import numpy as np
 import pandas as pd
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(PROJECT_ROOT / "src"))
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 from m02.flow import compute_flow, compute_flow_prealigned  # noqa: E402
 from m02.metrics import evaluate  # noqa: E402
 from m02.scenarios import SCENARIOS, make_scenario_pairs  # noqa: E402
@@ -68,7 +71,7 @@ def run_cfg(p, cfg, m1=None, m2=None):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--out", default="outputs/m02")
+    ap.add_argument("--out", default=str(PROJECT_ROOT / "outputs" / "m02"))
     ap.add_argument("--n-plants", type=int, default=5)
     args = ap.parse_args()
     out = Path(args.out)
@@ -103,7 +106,7 @@ def main():
     mk = mk.pivot_table(index=["senaryo", "maske"], columns="config", values="epe").round(2)
     ious = df[df.maske != "temiz"].groupby("maske").maske_iou.mean().round(3)
 
-    with open(out / "scenarios.md", "w") as f:
+    with open(out / "scenarios.md", "w", encoding="utf-8") as f:
         f.write(f"# M02 dayanıklılık deneyi ({args.n_plants} doğrulama bitkisi / senaryo)\n\n")
         f.write(f"## Ortalama kayma hatası EPE (px), hedef ≤ {TARGET}\n\n" + piv.to_markdown() + "\n\n")
         f.write(pd.concat([passed, worst], axis=1).T.to_markdown() + "\n\n")
@@ -111,7 +114,7 @@ def main():
         f.write("## M01 maskesi kusurluyken kaba hizalama (EPE px)\n\n")
         f.write("Ortalama maske IoU: " + ", ".join(f"{k}={v}" for k, v in ious.items()) + "\n\n")
         f.write(mk.to_markdown() + "\n")
-    print((out / "scenarios.md").read_text())
+    print((out / "scenarios.md").read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

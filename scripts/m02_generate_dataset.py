@@ -21,7 +21,10 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(PROJECT_ROOT / "src"))
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 from m02.procedural import rosette  # noqa: E402
 from m02.synth import GrowthParams, make_pair, save_pair  # noqa: E402
 
@@ -56,7 +59,7 @@ def split_of(idx, n):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--out", default="data/synthetic_benchmark/m02")
+    ap.add_argument("--out", default=str(PROJECT_ROOT / "data" / "synthetic_benchmark" / "m02"))
     ap.add_argument("--source", default=None)
     ap.add_argument("--n-plants", type=int, default=50)
     ap.add_argument("--pairs-per-plant", type=int, default=10)
@@ -91,7 +94,7 @@ def main():
                              brightness=round(p.brightness_gain, 3),
                              noise=round(p.noise_sigma, 2), seed=p.seed))
         print(f"\r{pi + 1}/{len(sources)} bitki", end="", flush=True)
-    with open(out / "index.csv", "w", newline="") as f:
+    with open(out / "index.csv", "w", newline="", encoding="utf-8") as f:
         w = csv.DictWriter(f, fieldnames=list(rows[0]))
         w.writeheader()
         w.writerows(rows)

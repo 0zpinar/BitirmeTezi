@@ -311,3 +311,13 @@ def test_issue3_green_xaxis_ticks_q01_hardware_and_relative_outdir_cli(
     saved_json = json.loads((tmp_path / "outputs" / "rel_test" / "mvp_summary_report.json").read_text(encoding="utf-8"))
     assert saved_json["m02_pr2_cross_verification"]["source"] == "synthetic_rosette"
     assert "hardware" in saved_json["q01_hd_1024_latency"]
+
+
+if __name__ == "__main__":
+    from pathlib import Path
+    import sys
+
+    import pytest
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+    raise SystemExit(pytest.main([__file__, "-v"]))

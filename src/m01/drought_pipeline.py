@@ -71,7 +71,7 @@ class TurgorChlorosisParams:
 
 @dataclass(slots=True)
 class SideViewDroopStep:
-    """R04 C-Planı: UNL-CPPD yan-görünüm (0° / 90°) dikey yaprak sarkma hızı kaydı."""
+    """R04 C-Planı: UNL-CPPD ve gerçek yan-görünüm mısır (RGB / NGB) dikey yaprak sarkma hızı kaydı."""
 
     plant_id: str
     view_tag: str
@@ -86,6 +86,118 @@ class SideViewDroopStep:
     vertical_droop_velocity_px_per_h: float   # v_yan ~ dy_tip / dt (aşağı sarkma > 0)
     canopy_height_change_px_per_h: float
     exg_norm_t1: float
+    plant_area_t1_px: int = 0
+    daily_area_growth_rate_per_h: float = 0.0
+    ngb_vitality_t1: float = 0.0
+    flow_lateral_droop_px_per_h: float = 0.0
+
+
+def segment_ngb_maize_roi(
+    img_bgr_or_rgb: np.ndarray,
+    color_order: str = "RGB",
+    top_shelf_cut_ratio: float = 0.12,
+    min_ndvi_ngb: float = 0.22,
+    min_nir_intensity: float = 42.0,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Hafta 7 (R04/M01): NC State / Zenodo 10991581 NGB yan-görünüm mısır segmentasyonu ve canlılık haritası.
+
+    NGB kamerada kırmızı kanal Yakın Kızılötesi (NIR) bilgisini taşır; sağlıklı yaprak NIR'ı güçlü
+    yansıtıp maviyi soğurduğu için `NDVI_NGB = (NIR - B) / (NIR + B + eps)` fiziksel eşiği ile
+    farklı gün/saat aydınlatmalarında (ör. akşam oturumu) Otsu eşik kayması olmadan kararlı ROI çıkarır.
+
+    Returns:
+        (mask_bin_01, ndvi_ngb_map_float32)
+    """
+    arr = np.asarray(img_bgr_or_rgb)
+    if arr.ndim != 3 or arr.shape[2] < 3:
+        raise ValueError("NGB segmentasyonu için 3 kanallı (RGB veya BGR) görüntü gereklidir.")
+
+    if color_order.upper() == "BGR":
+        b = arr[..., 0].astype(np.float32)
+        nir = arr[..., 2].astype(np.float32)
+    else:
+        nir = arr[..., 0].astype(np.float32)
+        b = arr[..., 2].astype(np.float32)
+
+    ndvi_ngb = ((nir - b) / (nir + b + 1e-6)).astype(np.float32)
+    h, w = ndvi_ngb.shape[:2]
+
+    raw_bin = ((ndvi_ngb >= float(min_ndvi_ngb)) & (nir >= float(min_nir_intensity))).astype(np.uint8)
+    cut_y = int(round(h * float(np.clip(top_shelf_cut_ratio, 0.0, 0.4))))
+    if cut_y > 0:
+        raw_bin[:cut_y, :] = 0
+
+    k3 = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
+    cleaned = cv2.morphologyEx(raw_bin, cv2.MORPH_OPEN, k3, iterations=1)
+    cleaned = cv2.morphologyEx(cleaned, cv2.MORPH_CLOSE, k3, iterations=1)
+
+    num_lbl, labels, stats, centroids = cv2.connectedComponentsWithStats(cleaned, connectivity=8)
+    if num_lbl <= 1:
+        return np.zeros((h, w), dtype=np.uint8), ndvi_ngb
+
+    # Gövde/merkez ağırlıklı bağlı bileşen seçimi: ince kabloları ve uzak kenar gürültüsünü ele
+    min_comp_area = max(24, int(0.00025 * h * w))
+    center_x = w * 0.5
+    anchor_scores: list[float] = []
+    for lbl in range(1, num_lbl):
+        area = float(stats[lbl, cv2.CC_STAT_AREA])
+        dx_rel = abs(float(centroids[lbl][0]) - center_x) / max(float(w), 1.0)
+        weight = float(np.exp(-((dx_rel / 0.35) ** 2)))
+        anchor_scores.append(area * (0.20 + 0.80 * weight))
+
+    primary_lbl = int(np.argmax(anchor_scores)) + 1
+    primary_area = int(stats[primary_lbl, cv2.CC_STAT_AREA])
+    primary_cx = float(centroids[primary_lbl][0])
+
+    keep = np.zeros(num_lbl, dtype=np.uint8)
+    for lbl in range(1, num_lbl):
+        area = int(stats[lbl, cv2.CC_STAT_AREA])
+        if area < min_comp_area:
+            continue
+        dx_from_stem = abs(float(centroids[lbl][0]) - primary_cx) / max(float(w), 1.0)
+        if lbl == primary_lbl or area >= int(0.08 * primary_area) or dx_from_stem <= 0.42:
+            keep[lbl] = 1
+
+    mask_bin = keep[labels].astype(np.uint8)
+    return mask_bin, ndvi_ngb
+
+
+def align_sideview_top_shelf_subpixel(
+    ref_img: np.ndarray,
+    moving_img: np.ndarray,
+    shelf_ratio: float = 0.12,
+    max_shift_px: float = 24.0,
+) -> tuple[np.ndarray, tuple[float, float], float]:
+    """Hafta 7 (R05 Yan-Görünüm): Üst sabit LED lamba rafı bandından faz korelasyonu ile alt-piksel hizalama.
+
+    Bitkiler günler içinde büyüyüp sarktığı için hizalama yalnızca üst %12'lik durağan raf/duvar
+    bandında Hanning pencereli `cv2.phaseCorrelate` ile hesaplanır.
+    """
+    h, w = ref_img.shape[:2]
+    band_h = max(24, int(round(h * float(np.clip(shelf_ratio, 0.05, 0.35)))))
+
+    g_ref = cv2.cvtColor(ref_img[:band_h], cv2.COLOR_RGB2GRAY) if ref_img.ndim == 3 else ref_img[:band_h]
+    g_mov = cv2.cvtColor(moving_img[:band_h], cv2.COLOR_RGB2GRAY) if moving_img.ndim == 3 else moving_img[:band_h]
+
+    g_ref_f = cv2.GaussianBlur(g_ref.astype(np.float32), (5, 5), 0.0)
+    g_mov_f = cv2.GaussianBlur(g_mov.astype(np.float32), (5, 5), 0.0)
+    hann = cv2.createHanningWindow((w, band_h), cv2.CV_32F)
+    (dx, dy), response = cv2.phaseCorrelate(g_ref_f, g_mov_f, hann)
+    dx_f, dy_f, resp_f = float(dx), float(dy), float(response)
+
+    if resp_f < 0.08 or float(np.hypot(dx_f, dy_f)) > float(max_shift_px):
+        return moving_img.copy(), (0.0, 0.0), resp_f
+
+    # phaseCorrelate(ref, mov) moving'in ref'e göre kaymasını (+dx, +dy) verir; telafi için (-dx, -dy) uygula
+    warp_mat = np.array([[1.0, 0.0, -dx_f], [0.0, 1.0, -dy_f]], dtype=np.float32)
+    aligned = cv2.warpAffine(
+        moving_img,
+        warp_mat,
+        (w, h),
+        flags=cv2.INTER_LINEAR,
+        borderMode=cv2.BORDER_REFLECT_101,
+    )
+    return aligned, (round(dx_f, 4), round(dy_f, 4)), round(resp_f, 4)
 
 
 def extract_colorimetric_frame(
@@ -571,12 +683,16 @@ def compute_sideview_leaf_droop_series(
     plant_dir: Path,
     expected_period_hours: float = 24.0,
     config: M01Config | None = None,
+    camera_mode: str = "auto",
+    compute_optical_flow_droop: bool = False,
 ) -> list[SideViewDroopStep]:
-    """R04 C-Planı (UNL-CPPD 0° ve 90° Yan-Görünüm, dt = 24 sa): Dikey yaprak sarkma hızı v_yan hesabı.
+    """R04 C-Planı (UNL-CPPD 0°/90° & Zenodo 10991581 Gerçek Mısır Yan-Görünüm, dt = 24 sa): Dikey sarkma hızı v_yan.
 
     Yan görünümde gövde merkez bandı (stem) dışındaki sol/sağ yaprak kanatlarının uç (leaf tip) dikey
     konumunu izler. Görüntü koordinatlarında aşağı yön +y olduğundan v_yan = (y_tip(t+1) - y_tip(t)) / dt > 0
-    yaprağın turgor kaybıyla aşağı doğru sarktığını gösterir.
+    yaprağın turgor kaybıyla aşağı doğru sarktığını gösterir. `camera_mode='NGB'` veya `'auto'` (maize_t01/ngb)
+    için NGB (NIR-Mavi) canlılık ve segmentasyon hattını, isteğe bağlı olarak da yan kanat DIS optik akış
+    dikey hızını (`flow_lateral_droop_px_per_h`) hesaplar.
     """
     cfg = config or M01Config()
     loader = PlantSequenceLoader(
@@ -586,22 +702,37 @@ def compute_sideview_leaf_droop_series(
         modality="RGB",
     )
     name_low = loader.plant_id.lower()
-    view_tag = "side90" if ("90" in name_low) else "side0"
+    if "90" in name_low:
+        view_tag = "side90"
+    elif "maize_t" in name_low or "ngb" in name_low:
+        view_tag = "side_ngb"
+    else:
+        view_tag = "side0"
 
-    def _measure_lateral_tip_and_top_y(mask_bin: np.ndarray) -> tuple[float, float]:
+    use_ngb = camera_mode.upper() == "NGB" or (
+        camera_mode.lower() == "auto" and ("maize_t" in name_low or "ngb" in name_low)
+    )
+
+    def _measure_lateral_tip_and_top_y(mask_bin: np.ndarray) -> tuple[float, float, np.ndarray]:
         ys, xs = np.nonzero(mask_bin > 0)
+        lat_mask = np.zeros_like(mask_bin, dtype=bool)
         if ys.size < 12:
-            return 0.0, 0.0
+            return 0.0, 0.0, lat_mask
         stem_x = float(np.median(xs))
         span_x = float(np.percentile(xs, 95) - np.percentile(xs, 5))
-        # Gövdeden yatayda en uzak %25'lik sol ve sağ yaprak uçlarını izole et
-        lateral = np.abs(xs.astype(np.float64) - stem_x) >= max(4.0, 0.30 * span_x)
+        # Gövdeden yatayda en uzak sol ve sağ yaprak kanatlarını izole et
+        lat_thresh = max(4.0, 0.28 * span_x)
+        lateral = np.abs(xs.astype(np.float64) - stem_x) >= lat_thresh
         if np.count_nonzero(lateral) >= 6:
             tip_y = float(np.percentile(ys[lateral], 80))
+            lat_mask[ys[lateral], xs[lateral]] = True
         else:
             tip_y = float(np.percentile(ys, 75))
+            lat_mask[ys, xs] = True
         top_y = float(np.percentile(ys, 10))
-        return tip_y, top_y
+        return tip_y, top_y, lat_mask
+
+    dis_flow = cv2.DISOpticalFlow_create(cv2.DISOPTICAL_FLOW_PRESET_MEDIUM) if compute_optical_flow_droop else None
 
     steps: list[SideViewDroopStep] = []
     for i in range(len(loader.records) - 1):
@@ -611,14 +742,35 @@ def compute_sideview_leaf_droop_series(
             continue
         img0, _, m0_gt = loader._read_single(r0)
         img1, _, m1_gt = loader._read_single(r1)
-        m0 = m0_gt if m0_gt is not None else segment_plant_roi(img0, modality="RGB", config=cfg)
-        m1 = m1_gt if m1_gt is not None else segment_plant_roi(img1, modality="RGB", config=cfg)
 
-        tip0, top0 = _measure_lateral_tip_and_top_y(m0)
-        tip1, top1 = _measure_lateral_tip_and_top_y(m1)
+        if use_ngb:
+            m0_ngb, _ = segment_ngb_maize_roi(img0, color_order="RGB")
+            m1_ngb, ndvi1 = segment_ngb_maize_roi(img1, color_order="RGB")
+            m0 = (m0_gt > 0).astype(np.uint8) if m0_gt is not None else m0_ngb
+            m1 = (m1_gt > 0).astype(np.uint8) if m1_gt is not None else m1_ngb
+            ngb_vit = float(np.mean(ndvi1[m1 > 0])) if np.any(m1 > 0) else 0.0
+        else:
+            m0 = (m0_gt > 0).astype(np.uint8) if m0_gt is not None else segment_plant_roi(img0, modality="RGB", config=cfg)
+            m1 = (m1_gt > 0).astype(np.uint8) if m1_gt is not None else segment_plant_roi(img1, modality="RGB", config=cfg)
+            ngb_vit = 0.0
+
+        tip0, top0, lat_mask0 = _measure_lateral_tip_and_top_y(m0)
+        tip1, top1, _ = _measure_lateral_tip_and_top_y(m1)
         v_droop = (tip1 - tip0) / dt
         # Tepe noktası yükseliyorsa negatif top1-top0 -> pozitif boy uzaması
         height_vel = -(top1 - top0) / dt
+
+        area0 = int(np.count_nonzero(m0))
+        area1 = int(np.count_nonzero(m1))
+        rel_area_rate = ((float(area1) / float(max(area0, 1))) - 1.0) / dt
+
+        flow_droop_v = 0.0
+        if dis_flow is not None and np.any(lat_mask0):
+            g0 = cv2.cvtColor(img0, cv2.COLOR_RGB2GRAY) if img0.ndim == 3 else img0
+            g1 = cv2.cvtColor(img1, cv2.COLOR_RGB2GRAY) if img1.ndim == 3 else img1
+            flw = dis_flow.calc(g0, g1, None).astype(np.float32)
+            flow_droop_v = float(np.median(flw[..., 1][lat_mask0])) / dt
+
         col1 = extract_colorimetric_frame(
             img1, plant_mask=m1, plant_id=loader.plant_id, frame_id=r1.frame_id, elapsed_hours=r1.elapsed_hours
         )
@@ -637,6 +789,10 @@ def compute_sideview_leaf_droop_series(
                 vertical_droop_velocity_px_per_h=round(float(v_droop), 5),
                 canopy_height_change_px_per_h=round(float(height_vel), 5),
                 exg_norm_t1=col1.exg_norm_mean,
+                plant_area_t1_px=area1,
+                daily_area_growth_rate_per_h=round(float(rel_area_rate), 6),
+                ngb_vitality_t1=round(float(ngb_vit), 5),
+                flow_lateral_droop_px_per_h=round(float(flow_droop_v), 5),
             )
         )
     return steps
