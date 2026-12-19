@@ -23,7 +23,7 @@ import numpy as np
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT / "scripts"))
-from m03_misir_duraklar import duraklari_oku, kayma_olc  # noqa: E402  (kendi betiğimiz)
+from m03_misir_duraklar import duraklari_oku, kare_oku, kayma_olc  # noqa: E402  (kendi betiğimiz)
 
 
 def renkli_duraklar(gun_klasoru: Path, siralar: list[int]) -> dict[int, np.ndarray]:
@@ -33,7 +33,7 @@ def renkli_duraklar(gun_klasoru: Path, siralar: list[int]) -> dict[int, np.ndarr
         aday = sorted(gun_klasoru.glob(f"pic_*_{s:06d}.jpg"))
         if aday:
             yollar[s] = aday[-1] if len(aday) == 1 else max(aday, key=lambda p: p.stat().st_size)
-    return {s: cv2.imread(str(p), cv2.IMREAD_COLOR) for s, p in yollar.items()}
+    return {s: kare_oku(p, cv2.IMREAD_COLOR) for s, p in yollar.items()}
 
 
 def serit_panorama(kareler: dict[int, np.ndarray], griler: dict[int, np.ndarray]) -> tuple[np.ndarray, dict[int, int]]:
@@ -81,6 +81,8 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="Mısır taramasından şerit panorama yapar.")
     ap.add_argument("--gunler", nargs="+", required=True)
     ap.add_argument("--deneme", type=int, default=1)
+    ap.add_argument("--aralik", type=int, default=40,
+                    help="Kameranın dikey tarama döngüsü (kare). Deneme 1: 40, Deneme 3: 29")
     ap.add_argument("--genislik", type=int, default=2400, help="Karşılaştırma resminin genişliği (piksel)")
     args = ap.parse_args()
 
@@ -90,7 +92,7 @@ def main() -> int:
 
     satirlar = []
     for gun in args.gunler:
-        griler = duraklari_oku(ham / gun)
+        griler = duraklari_oku(ham / gun, aralik=args.aralik)
         if len(griler) < 2:
             print(f"[UYARI] {gun}: durak kareleri yok (önce --adim 40 ile indir).")
             continue
@@ -105,7 +107,7 @@ def main() -> int:
     if len(satirlar) >= 2:
         # Günleri alt alta, aynı genişliğe ölçekleyerek koy
         olcekli = [cv2.resize(p, (args.genislik, int(p.shape[0] * args.genislik / p.shape[1])), interpolation=cv2.INTER_AREA) for p in satirlar]
-        yol = cikti / "panorama_karsilastirma.jpg"
+        yol = cikti / f"panorama_karsilastirma_trial{args.deneme:03d}.jpg"
         cv2.imwrite(str(yol), np.vstack(olcekli), [cv2.IMWRITE_JPEG_QUALITY, 88])
         print(f"[TAMAM] Günler alt alta: {yol}")
     return 0

@@ -78,6 +78,24 @@ Senaryo hedefini (EPE ≤ 1,25 px, 9 senaryo) geçen: Farnebäck ham 7/9, Farneb
 - **Sürekli güven hatalı noktaları daha iyi sıralıyor:** AUSE TV-L1'de 0,152'den 0,098'e, Farnebäck'te 0,230'dan 0,143'e iniyor (yaklaşık %35–38 daha iyi). Güvenilir nokta kümesi aynı kaldığı için M03'ün "düşük güven" kararı değişmiyor.
 - **Hareket sınırı testi varsayılan olmamalı.** Örtüşme yakalamayı %99'a çıkarıyor ama yanlış alarmı ikiye katlıyor. Farnebäck'te güvenilir oranı 0,51'e düşürüyor, bu da M03'ün %50 "düşük güven" sınırına dayanıyor. Bu yüzden yalnızca isteğe bağlı bir seçenek.
 
+## 3.5 Yerel makinede tekrar (16 Aralık)
+
+Aynı komut (`scripts/m02_compare_methods.py`, 1 iş parçacığı) Ahmet Eren'in bilgisayarında da
+koşturuldu: Windows 11, Intel 13. nesil (20 mantıksal çekirdek), Python 3.14.6, OpenCV 5.1.0.
+
+- **Tekrarlanabilirlik:** EPE 8 yapılandırmanın hepsinde bulutla 3 basamağa kadar aynı; büyüme
+  hatalarında fark en fazla 0,1 puan (OpenCV 5.0 → 5.1).
+- **Süre (ileri akış, 320×320):**
+
+| Yapılandırma | Yerel ort / p95 sn | Bulut ort / p95 sn |
+|---|---|---|
+| TV-L1 tam | 0,60 / 1,21 | 0,95 / 1,14 |
+| TV-L1 ham | 1,51 / 5,00 | 2,69 / 4,42 |
+| Farnebäck tam | 0,06 / 0,13 | 0,06 / 0,07 |
+
+TV-L1 tam, Q01'i (≤ 2 sn) yerelde de geçiyor. Ortalama ~1,6 kat hızlı ama p95 bulutla aynı
+düzeyde; işlemcinin karışık (performans/verimlilik) çekirdekleri olası bir sebep, ölçülmedi.
+
 ## 4. Öneri ve 7. hafta
 
 - **Öneri:** `confidence_mode="soft"` M03'ün ağırlıklı (WLS) hesabı için daha uygun. Varsayılanı değiştirmeden önce Ahmed ve Sinan'la konuşulmalı, çünkü MVP ve T-VER-01 sayıları değişebilir.

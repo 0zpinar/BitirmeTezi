@@ -27,10 +27,18 @@ import numpy as np
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 SIRA_DESENI = re.compile(r"_(\d{6})\.jpg$")
-DURAK_ARALIGI = 40  # kamera her 40 karede bir dikey taramayı yeniden başlatıyor
+DURAK_ARALIGI = 40  # Deneme 1: kamera her 40 karede bir dikey taramayı yeniden başlatıyor (Deneme 3: 29)
 
 
-def duraklari_oku(gun_klasoru: Path, oturum_saati: str | None = None) -> dict[int, np.ndarray]:
+def kare_oku(yol: Path, bayrak: int = cv2.IMREAD_COLOR) -> np.ndarray:
+    """Resmi önce bayt olarak okuyup sonra çözer (m01.schema.safe_imread ile aynı yol, Q02).
+
+    Neden: Windows'ta cv2.imread bazen "access violation" ile sessizce çöküyordu (15 Aralık, Deneme 3).
+    """
+    return cv2.imdecode(np.fromfile(str(yol), dtype=np.uint8), bayrak)
+
+
+def duraklari_oku(gun_klasoru: Path, oturum_saati: str | None = None, aralik: int = DURAK_ARALIGI) -> dict[int, np.ndarray]:
     """Klasördeki #0, #40, #80 ... karelerini gri tonlamalı okur: {sira: görüntü}.
 
     Bir günde birden fazla oturum varsa (aynı sıra numarası iki kez), en çok karesi olan oturum seçilir.
@@ -41,14 +49,14 @@ def duraklari_oku(gun_klasoru: Path, oturum_saati: str | None = None) -> dict[in
         if not m:
             continue
         sira = int(m.group(1))
-        if sira % DURAK_ARALIGI:
+        if sira % aralik:
             continue
         oturum = yol.name.split("T")[1][:5]  # "10_39"
         oturumlar.setdefault(oturum, {})[sira] = yol
     if not oturumlar:
         return {}
     secilen = oturum_saati or max(oturumlar, key=lambda k: len(oturumlar[k]))
-    return {s: cv2.imread(str(p), cv2.IMREAD_GRAYSCALE) for s, p in sorted(oturumlar[secilen].items())}
+    return {s: kare_oku(p, cv2.IMREAD_GRAYSCALE) for s, p in sorted(oturumlar[secilen].items())}
 
 
 def kayma_olc(a: np.ndarray, b: np.ndarray) -> tuple[float, float, float]:
@@ -64,6 +72,8 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="Mısır taramasındaki durakların kamera kaymasını ölçer.")
     ap.add_argument("--gunler", nargs="+", required=True)
     ap.add_argument("--deneme", type=int, default=1)
+    ap.add_argument("--aralik", type=int, default=40,
+                    help="Kameranın dikey tarama döngüsü (kare). Deneme 1: 40, Deneme 3: 29")
     ap.add_argument("--esik", type=float, default=15.0, help="Bu kadar pikselden büyük yatay kayma = kamera kaydı")
     args = ap.parse_args()
 
@@ -74,7 +84,7 @@ def main() -> int:
 
     # 1) Her gün içinde: ardışık duraklar arası kayma
     for gun in args.gunler:
-        kareler = duraklari_oku(ham / gun)
+        kareler = duraklari_oku(ham / gun, aralik=args.aralik)
         if len(kareler) < 2:
             print(f"[UYARI] {gun}: yeterli durak karesi yok (önce --adim 40 ile indir).")
             continue
