@@ -20,7 +20,9 @@ from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT / "src"))
-from m03.stres import gunluk_buyume_hizi, gunluk_buyume_miktari, renk_alarmi, stres_alarmi  # noqa: E402
+from m03.stres import (  # noqa: E402
+    alarm_basarisi, gunluk_buyume_hizi, gunluk_buyume_miktari, renk_alarmi, stres_alarmi, supheli_araliklar,
+)
 CIFTLER = [(2, 3, "güvenilir çift"), (4, 1, "kenar bitkileri, kesik kadraj")]
 
 
@@ -55,6 +57,7 @@ def main() -> int:
         return v
 
     sonuclar = []
+    tum_tahmin, tum_gercek = [], []   # F1 için bütün çiftlerin aralıkları
     for susuz, kontrol, aciklama in CIFTLER:
         # İki bitkinin de ölçüldüğü günler (bir bitki o gün kadrajda yoksa o gün atlanır)
         ortak = sorted(g for g in bitki[susuz] if g in bitki[kontrol]
@@ -81,7 +84,12 @@ def main() -> int:
             isaret = "  <- yavaş" if hk[i] > 0 and hs[i] < (1 - args.esik) * hk[i] else ""
             donem = ""
             if args.kuraklik_gun is not None:
-                donem = "kuraklık ÖNCESİ" if ortak[i + 1] < args.kuraklik_gun else "kuraklık sırasında"
+                if ortak[i + 1] < args.kuraklik_gun:
+                    donem = "kuraklık ÖNCESİ"
+                elif ortak[i] >= args.kuraklik_gun:
+                    donem = "kuraklık sırasında"
+                else:
+                    donem = "geçiş (F1'e katılmaz)"
             if args.olcu == "piksel":
                 bs, bk = f"{hs[i]:+8.0f} px", f"{hk[i]:+8.0f} px"
             else:
@@ -108,6 +116,27 @@ def main() -> int:
         sonuclar.append({"susuz": susuz, "kontrol": kontrol, "olcu": args.olcu, "esik": args.esik, "ust_uste": args.ust_uste,
                          "buyume_alarm_gun": b_alarm, "renk_alarm_gun": r_alarm, "erken_tespit": erken})
 
+
+        if args.kuraklik_gun is not None:
+            kd = args.kuraklik_gun
+            # Gerçek durum: aralık tamamen kuraklık öncesindeyse "stres yok", tamamen kuraklık içindeyse "stres var".
+            # Kuraklığın başladığı günü içine alan aralık (geçiş) iki tarafa da ait olmadığı için F1'e katılmaz.
+            supheli = supheli_araliklar(hs, hk, args.esik)
+            secilen = [i for i in range(len(hs)) if ortak[i + 1] < kd or ortak[i] >= kd]
+            tahmin = [bool(supheli[i]) for i in secilen]
+            gercek = [ortak[i] >= kd for i in secilen]
+            b = alarm_basarisi(tahmin, gercek)
+            tum_tahmin += tahmin
+            tum_gercek += gercek
+            print(f"  -> F1 = {b['f1']:.2f} (kesinlik {b['kesinlik']:.2f}, duyarlılık {b['duyarlilik']:.2f}; "
+                  f"DP {b['dp']}, YP {b['yp']}, YN {b['yn']}, DN {b['dn']}; {len(secilen)} aralık)")
+            sonuclar[-1]["f1"] = round(b["f1"], 3)
+
+    if tum_tahmin:
+        b = alarm_basarisi(tum_tahmin, tum_gercek)
+        print(f"\n=== Toplam ({args.olcu}, iki çift): F1 = {b['f1']:.2f} (hedef >= 0,88) | kesinlik {b['kesinlik']:.2f}, "
+              f"duyarlılık {b['duyarlilik']:.2f} | DP {b['dp']}, YP {b['yp']}, YN {b['yn']}, DN {b['dn']}")
+        
     cikti = PROJECT_ROOT / "outputs" / "misir" / f"stres_sonuc_trial{args.deneme:03d}_{args.olcu}.csv"
     with open(cikti, "w", newline="", encoding="utf-8") as f:
         w = csv.DictWriter(f, fieldnames=list(sonuclar[0]))
