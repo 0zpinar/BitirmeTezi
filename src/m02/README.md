@@ -15,6 +15,7 @@ Sorumlu: **Ahmet Eren Aktaş**
 | `flow.py` (ek) | 6 | Güvenilirlik haritası `reliability_map`: ikili / sürekli (0–1) güven, hareket sınırı testi (`motion_boundary`). Motorlarda `confidence_mode="soft"`, `boundary_check=True` seçenekleri. |
 | `scenarios.py` (ek) | 6 | `make_overlap_pair`: Tip-1 yaprak örtüşmesi; kapanan noktalar biliniyor. |
 | `metrics.py` (ek) | 6 | Diverjans hatası (M03 formülü), seyreltme eğrisi / AUSE, örtüşme yakalama ve yanlış alarm oranı. |
+| `flow.py` (ek) | 7 | Kaba-ince akışta toprak takası `bg_swap` (ışığı uydurulmuş kare1 toprağı): yaprak kenarında eksik ölçülen büyümeyi azaltır. `RECOMMENDED` ve `measure_motion` kullanıyor; motorlarda `TVL1Engine(bg_swap=True)` seçeneği. |
 | `compare.py` | 6 | Adil karşılaştırma: aynı veri (ayarda kullanılmamış tohumlar), aynı bilgisayar ve iş parçacığı, ısınma, karışık sıra, her bileşen iki yönteme de; eşleştirilmiş Wilcoxon + bootstrap. |
 
 ## Komutlar
@@ -23,7 +24,7 @@ Sorumlu: **Ahmet Eren Aktaş**
 .\.venv\Scripts\python.exe scripts/m02_run_experiment.py --split test  # -> outputs/m02/summary.md
 .\.venv\Scripts\python.exe scripts/m02_run_scenarios.py --n-plants 5 # -> outputs/m02/scenarios.md
 .\.venv\Scripts\python.exe scripts/m02_compare_methods.py         # Hafta 6 -> outputs/m02/karsilastirma/summary.md (~15-20 dk)
-.\.venv\Scripts\pytest.exe tests/test_m02_synth.py tests/test_m02_flow.py tests/test_m02_week3.py tests/test_m02_week5.py tests/test_m02_week6.py
+.\.venv\Scripts\pytest.exe tests/test_m02_synth.py tests/test_m02_flow.py tests/test_m02_week3.py tests/test_m02_week5.py tests/test_m02_week6.py tests/test_m02_week7.py
 ```
 
 Deney betikleri tablo için ek olarak `pandas` ve `tabulate` ister
