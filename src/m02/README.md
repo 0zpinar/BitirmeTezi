@@ -17,6 +17,7 @@ Sorumlu: **Ahmet Eren Aktaş**
 | `metrics.py` (ek) | 6 | Diverjans hatası (M03 formülü), seyreltme eğrisi / AUSE, örtüşme yakalama ve yanlış alarm oranı. |
 | `flow.py` (ek) | 7 | Kaba-ince akışta toprak takası `bg_swap` (ışığı uydurulmuş kare1 toprağı): yaprak kenarında eksik ölçülen büyümeyi azaltır. `RECOMMENDED` ve `measure_motion` kullanıyor; motorlarda `TVL1Engine(bg_swap=True)` seçeneği. |
 | `ablation.py` | 8 | Bileşen deneyi (rapor Tablo 6.2: EXP-0, ABL-1..3 + tam sistemden tek bileşen çıkarma), M01 → M02 → M03 zinciriyle; yapay kuraklık serisinde alarm. |
+| `engines.py` (ek) | 10 | Girdi denetimi: boyut farkı ve NaN için kodlu hata; siyah / düz karede güven 0 (M03 düşük güven uyarısı verir). |
 | `realdata.py` | 9 | Gerçek veride deneme (KOMATSUNA): maske taşıma IoU, görüntü uyumu, alan büyümesi uyumu, süre. |
 | `compare.py` | 6 | Adil karşılaştırma: aynı veri (ayarda kullanılmamış tohumlar), aynı bilgisayar ve iş parçacığı, ısınma, karışık sıra, her bileşen iki yönteme de; eşleştirilmiş Wilcoxon + bootstrap. |
 
@@ -26,7 +27,7 @@ Sorumlu: **Ahmet Eren Aktaş**
 .\.venv\Scripts\python.exe scripts/m02_run_experiment.py --split test  # -> outputs/m02/summary.md
 .\.venv\Scripts\python.exe scripts/m02_run_scenarios.py --n-plants 5 # -> outputs/m02/scenarios.md
 .\.venv\Scripts\python.exe scripts/m02_compare_methods.py         # Hafta 6 -> outputs/m02/karsilastirma/summary.md (~15-20 dk)
-.\.venv\Scripts\pytest.exe tests/test_m02_synth.py tests/test_m02_flow.py tests/test_m02_week3.py tests/test_m02_week5.py tests/test_m02_week6.py tests/test_m02_week7.py
+.\.venv\Scripts\pytest.exe tests/test_m02_synth.py tests/test_m02_flow.py tests/test_m02_week3.py tests/test_m02_week5.py tests/test_m02_week6.py tests/test_m02_week7.py tests/test_m02_week8.py tests/test_m02_week9.py tests/test_m02_week10.py
 ```
 
 Deney betikleri tablo için ek olarak `pandas` ve `tabulate` ister

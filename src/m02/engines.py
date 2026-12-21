@@ -17,8 +17,38 @@ import cv2
 import numpy as np
 
 from common.contracts import FlowMethod, M01Output, M02Output
+from common.errors import ERR_RESOLUTION_MISMATCH, CorruptInputError, PlantKinematicsError
 from m02.base import OpticalFlowEngineBase
 from m02.flow import compute_flow, compute_flow_prealigned, reliability_map
+
+
+# Hafta 10 (Q02, beklenmedik girdi): yaprakta bu değerden az parlaklık değişimi varsa (siyah,
+# tamamen düz veya bozuk kare) akış anlamsızdır; güven 0 verilir ve M03 "düşük güven" uyarır.
+MIN_LEAF_CONTRAST = 2.0 / 255.0
+
+
+def check_inputs(m01: M01Output) -> None:
+    """M02'ye gelen M01 çıktısını denetler; sorun varsa anlaşılır, kodlu hata fırlatır (Q02)."""
+    shapes = {name: np.asarray(getattr(m01, name)).shape[:2]
+              for name in ("norm_img_t", "norm_img_t1", "mask_t", "mask_t1")}
+    if len(set(shapes.values())) != 1:
+        raise PlantKinematicsError(
+            ERR_RESOLUTION_MISMATCH,
+            "M02: kareler ve maskeler aynı boyutta olmalı: "
+            + ", ".join(f"{k}={v[1]}x{v[0]}" for k, v in shapes.items()),
+            {"plant_id": m01.plant_id})
+    for name in ("norm_img_t", "norm_img_t1"):
+        if not np.isfinite(np.asarray(getattr(m01, name), np.float32)).all():
+            raise CorruptInputError(f"M02: {name} içinde NaN veya Inf değer var.",
+                                    {"plant_id": m01.plant_id})
+
+
+def leaf_contrast(img: np.ndarray, mask: np.ndarray) -> float:
+    """Yaprak bölgesindeki parlaklık değişimi (standart sapma, [0, 1] ölçeğinde)."""
+    a = np.asarray(img, np.float32)
+    g = a.mean(axis=-1) if a.ndim == 3 else a
+    m = np.asarray(mask) > 0
+    return float(g[m].std()) if m.sum() > 1 else 0.0
 
 
 def _to_bgr_u8(img: np.ndarray) -> np.ndarray:
@@ -56,6 +86,7 @@ class _M02EngineBase(OpticalFlowEngineBase):
                             **self.flow_kw)
 
     def compute_flow(self, preprocessed: M01Output) -> M02Output:
+        check_inputs(preprocessed)
         f1 = _to_bgr_u8(preprocessed.norm_img_t)
         f2 = _to_bgr_u8(preprocessed.norm_img_t1)
         m1 = np.asarray(preprocessed.mask_t) > 0
@@ -71,6 +102,11 @@ class _M02EngineBase(OpticalFlowEngineBase):
                                          mode=self.confidence_mode, boundary=self.boundary_check)
         else:
             confidence = np.ones((h, w), np.float32)
+
+        # Dokusuz (siyah / düz) kare: akış anlamsız, hiçbir noktaya güvenilmez
+        if min(leaf_contrast(preprocessed.norm_img_t, m1),
+               leaf_contrast(preprocessed.norm_img_t1, m2)) < MIN_LEAF_CONTRAST:
+            confidence = np.zeros((h, w), np.float32)
 
         # ADR-01: toprak / arka plan pikselleri hareket taşımaz
         F[~m1] = 0.0

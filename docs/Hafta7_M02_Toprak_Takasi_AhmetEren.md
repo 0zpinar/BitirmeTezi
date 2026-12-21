@@ -56,3 +56,18 @@ deneyinde (ABL) ele alınacak. M03'ün kenar yumuşatma açığı (Sinan) ayrıc
 hatası biraz daha azalacak.
 
 Testler: `tests/test_m02_week7.py` (6 test).
+
+## Haftalık 4 soru (Bölüm 8.4) – Hafta 7
+
+1. **Çözülen problem:** M03 doğruluk testlerinin gösterdiği zincir hatası: M01 → M02 → M03'te
+   büyüme %6–21 eksik ölçülüyordu.
+2. **Karar:** Sorun M02'nin girdisinde bulundu: hizalama durağan toprağı da çekiyordu. Bu yüzden
+   TV-L1 ayarları değiştirilmedi; ayarlar yanlılığı değiştirmiyordu. Onun yerine toprak takası
+   eklendi. Ham kare1 toprağı ışık değişiminde dikiş bıraktığı için elendi; ışığı uydurulmuş
+   toprak seçildi.
+3. **Kanıt:** Temel senaryoda büyüme hatası %11,5'ten %6,7'ye, ışık değişiminde %10'dan %5,2'ye
+   indi. Kötüleştiği durum (IoU ≈ 0,80 maske) gizlenmedi. Kanıtlar `tests/test_m02_week7.py` ve
+   `tests/test_m03_accuracy.py` içinde.
+4. **Risk:** %5 hedefi zincirde henüz tutmuyor. B-planı: bileşen deneyinde (Hafta 8) hangi
+   bileşenin ne kadar katkı verdiği ölçülecek; M03 tarafındaki kenar yanlılığı test dosyasında açık olarak
+   işaretlendi; Sinan sonra PR #11 ile kapattı.

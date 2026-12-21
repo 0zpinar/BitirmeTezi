@@ -137,6 +137,10 @@ Ayrıntı: `docs/Hafta9_M02_Gercek_Veri_ve_Sonuc_Tablolari_AhmetEren.md`.
 
 Başarısız örnekler gizlenmedi: `outputs/m02/bilesen_deneyi/failures.csv`.
 
+**Beklenmedik girdi (Q02, Hafta 10):** M02 farklı boyutlu kare/maske için `ERR_RESOLUTION_MISMATCH`,
+NaN/Inf için `ERR_CORRUPT_INPUT` verir. Siyah ya da düz karede çökmez; güveni 0 yapar ve M03
+"düşük güven" uyarısı verir. Boş maskede de çökmez (`tests/test_m02_week10.py`, 11 test).
+
 ## 8. M03 doğruluk testleri (rapor 8.1, çapraz test)
 
 `tests/test_m03_accuracy.py`: M03'ün cevabı bilinen durumlarda büyüme hızını ne kadar doğru
@@ -166,3 +170,4 @@ bulduğunu ölçen 18 test. Bulduğum iki açık `xfail(strict=True)` ile işare
 | Bileşen deneyi | `python scripts/m02_bilesen_deneyi.py` | `outputs/m02/bilesen_deneyi/` |
 | Gerçek veri | `python scripts/m02_gercek_veri.py` | `outputs/m02/gercek_veri/komatsuna/` |
 | Testler | `python -m pytest tests/test_m02_*.py tests/test_m03_accuracy.py` | |
+| Final savunma notları | `docs/Hafta10_M02_Final_Savunma_Notlari_AhmetEren.md` | |
