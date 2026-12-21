@@ -85,7 +85,7 @@ altına **üst üste 2 gün** düşerse alarm (eşik 0,15). Kontrolle karşıla�
 günlük ortam farklarını ortadan kaldırır. Renk alarmı aynı kuralla canlılığa uygulanıyor.
 
 **Deneme 1 (kuraklık 1. gün başlıyor, 10 gün):** 2–3 çiftinde büyüme alarmı 2. gün; renk alarmı 10 günde
-gelmedi. Ama kuraklık ilk gün başladığı için alarmın kuraklıktan mı yoksa bitkilerin doğal farkından mı
+gelmedi → büyüme alarmı renkten **en az 7 gün önce** (4–1 kenar çiftinde 1 gün önce). Ama kuraklık ilk gün başladığı için alarmın kuraklıktan mı yoksa bitkilerin doğal farkından mı
 geldiği ayrılamıyordu.
 
 **Deneme 3 (17–22 Aralık 2020, kuraklık 20 Aralık'ta başlıyor):** Kuraklık öncesinde çalan alarm

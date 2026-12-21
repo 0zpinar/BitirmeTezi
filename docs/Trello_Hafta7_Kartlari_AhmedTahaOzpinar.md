@@ -165,7 +165,7 @@ Konuşma paylaşım linki: <BURAYA_GEMINI_PAYLASIM_LINKI>
 |---|---|---|---|
 | Ahmed Taha Özpınar | Gerçek Zenodo 10991581 NGB mısır veri hattı & R05 üst-raf hizalama, R06 yoğun örtüşme/kanopi doygunluğu B-C planı ve PR #5/#6 çapraz doğrulaması | 15 | Evet (Gemini) |
 | Ahmet Eren Aktaş | (Ahmet Eren'in Hafta 7 kart linklerini ve saatini buraya ekleyin) | - | - |
-| Sinan Kabak | (Sinan'ın Hafta 7 kart linklerini ve saatini buraya ekleyin) | - | - |
+| Sinan Kabak | Mısır kuraklık seti Deneme 3 ve tek kare ölçümü (https://trello.com/c/1cinBq4z), M03 stres alarmı Deneme 3 kuraklık testi: kuraklık öncesi yanlış alarm tespiti ve piksel yöntemi (https://trello.com/c/dPP0wA0l), PR #9 | 5 | Evet (Claude) |
 
 ## Planlayıp yapamadıklarımız ve nedeni
 1. `UNL-CPPD` (`plantvision.unl.edu/dataset`) portalı `HTTP 404` döndürdüğü için Rapor Bölüm 2.1 Grup 3 açık arşiv stratejisi gereği eşdeğer gerçek yan-görünüm mısır kuraklık serisi olan `Zenodo 10991581` verisine geçildi.
