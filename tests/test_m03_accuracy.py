@@ -154,11 +154,7 @@ def test_low_confidence_region_is_excluded_and_warned():
 # ---------------------------------------------------------------------------
 # 2) Bilinen açıklar (xfail, strict): kapatıldığında testler kendiliğinden haber verir
 # ---------------------------------------------------------------------------
-@pytest.mark.xfail(strict=True, reason=(
-    "Bilinen açık (M03): sigma=2 yumuşatma yaprak kenarında topraktaki sıfır akışı da "
-    "ortalamaya katıyor; kenardan 2–5 px'lik bantta büyüme gerçek akışla bile ~%37 düşük "
-    "çıkıyor. Düzgün olmayan büyümede bu yüzden hata 6 bitkide %3–8 (en kötü %7,9). Öneri: maskeli "
-    "(normalize) yumuşatma: G*(u·m) / G*(m). Prototipte ortalama hata %5,4 -> %2,2'ye indi."))
+
 def test_nonuniform_growth_within_f03_on_true_flow():
     errs = []
     for seed in range(40, 46):
