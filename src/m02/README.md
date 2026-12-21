@@ -16,6 +16,8 @@ Sorumlu: **Ahmet Eren Aktaş**
 | `scenarios.py` (ek) | 6 | `make_overlap_pair`: Tip-1 yaprak örtüşmesi; kapanan noktalar biliniyor. |
 | `metrics.py` (ek) | 6 | Diverjans hatası (M03 formülü), seyreltme eğrisi / AUSE, örtüşme yakalama ve yanlış alarm oranı. |
 | `flow.py` (ek) | 7 | Kaba-ince akışta toprak takası `bg_swap` (ışığı uydurulmuş kare1 toprağı): yaprak kenarında eksik ölçülen büyümeyi azaltır. `RECOMMENDED` ve `measure_motion` kullanıyor; motorlarda `TVL1Engine(bg_swap=True)` seçeneği. |
+| `ablation.py` | 8 | Bileşen deneyi (rapor Tablo 6.2: EXP-0, ABL-1..3 + tam sistemden tek bileşen çıkarma), M01 → M02 → M03 zinciriyle; yapay kuraklık serisinde alarm. |
+| `realdata.py` | 9 | Gerçek veride deneme (KOMATSUNA): maske taşıma IoU, görüntü uyumu, alan büyümesi uyumu, süre. |
 | `compare.py` | 6 | Adil karşılaştırma: aynı veri (ayarda kullanılmamış tohumlar), aynı bilgisayar ve iş parçacığı, ısınma, karışık sıra, her bileşen iki yönteme de; eşleştirilmiş Wilcoxon + bootstrap. |
 
 ## Komutlar
@@ -88,3 +90,14 @@ Tek komut: `python scripts/m02_bilesen_deneyi.py`. Ayrıntı: `docs/Hafta8_M02_B
 | TAM (ABL-3 + kaba-ince + parlama + toprak takası) | 11,4 / 5,6 | 22/48 | 1,42 |
 
 Gölge, parlama ve örtüşme senaryolarında TAM hâlâ F03'ü geçmiyor; nedenleri belgede.
+
+## Hafta 9: gerçek veride deneme (KOMATSUNA, 5 bitki, 295 çift) ve tek komutla tablolar
+`python scripts/m02_gercek_veri.py`, tüm tablolar: `python scripts/m02_sonuc_tablolari.py`.
+Ayrıntı: `docs/Hafta9_M02_Gercek_Veri_ve_Sonuc_Tablolari_AhmetEren.md`.
+
+| Satır | Maske taşıma IoU (sıfır akış 0,840) | Alan büyümesiyle r | Süre p95 sn |
+|---|---|---|---|
+| TAM (TV-L1) | 0,880 | 0,52 | 1,18 |
+| TAM (Farnebäck) | 0,923 | 0,85 | 0,25 |
+
+Bu veride (düşük çözünürlük, düz yaprak) Farnebäck daha iyi; yöntem seçimi veriye bağlı.
