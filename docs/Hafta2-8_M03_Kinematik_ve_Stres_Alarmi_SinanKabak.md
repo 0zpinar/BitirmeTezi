@@ -1,4 +1,4 @@
-# Hafta 2–8 – M03 Kinematik Analiz ve F04 Stres Alarmı: Final Raporu İçin Özet (Sinan Kabak)
+# Hafta 2–9 – M03 Kinematik Analiz ve F04 Stres Alarmı: Final Raporu İçin Özet (Sinan Kabak)
 
 Bu doküman, birleştirilmiş final teknik raporunda M03 (büyüme hesabı) ve F04 (erken su stresi alarmı)
 bölümleri için hazırlandı. Ayrıntılar ilgili Trello kartlarında ve PR'larda.
@@ -23,6 +23,8 @@ yaprağın **ne kadar büyüdüğünü** hesaplamak.
 | Güvenilir pikseller | 2 px daraltılmış yaprak maskesi (ADR-01) ∩ M02 güven ≥ 0,5 | Kenar ve akışın emin olmadığı yerler dışarıda |
 | Sonuç | Güvenilir piksellerde diverjansın **ortancası** | Uç değerlere dayanıklı; yaprağın yarısından azı bozuksa doğru kalıyor |
 | Uyarı | Güvenilir piksel oranı < %50 ise `WARN_LOW_CONFIDENCE` | Rapor Bölüm 4, "sorun olursa" sütunu |
+
+![M03 maskeli yumuşatma](gorseller_sinan/3_maskeli_yumusatma.png)
 
 Kod: `src/m03/kinematics.py` (`compute_divergence`, `compute_curl`, `_maskeli_yumusat`,
 `compute_boundary_flux`, `green_check`), `src/m03/analyzer.py` (`KinematicAnalyzer.analyze`).
@@ -101,10 +103,41 @@ yanlış alarm sayıldı.
 - Kuraklıktan sonra susuz 2. bitki küçülüyor (58 841 → 34 594 piksel), sulanan 3. bitki büyümeye devam ediyor.
 - Renk alarmı 22 Aralık'a kadar gelmedi; büyüme alarmı renkten önce.
 
-## 5. Sınırlar ve gelecek iş
+![Deneme 3 yaprak alanları](gorseller_sinan/1_deneme3_alan.png)
+
+![Yüzde ve piksel karşılaştırması](gorseller_sinan/2_yuzde_piksel.png)
+
+**F1 (hedef ≥ 0,88):** Her günlük aralıkta alarmın "şüpheli" kararı gerçekle karşılaştırıldı (`alarm_basarisi`).
+Aralık tamamen kuraklık öncesindeyse gerçekte stres yok, tamamen kuraklık içindeyse stres var; kuraklığın
+başladığı günü içine alan geçiş aralığı (19→20, 4–1 çiftinde 19→21) F1'e katılmadı.
+
+| Yöntem | 2–3 (güvenilir) | 4–1 (kenar) | Toplam (7 aralık) |
+|---|---|---|---|
+| Yüzde | 0,67 (2 yanlış alarm) | 1,00 | 0,75 (kesinlik 0,60, duyarlılık 1,00) |
+| **Piksel** | **1,00** | 0,67 (1 yanlış alarm, oran 0,82 / sınır 0,85) | **0,86** (kesinlik 0,75, duyarlılık 1,00) |
+
+Piksel yöntemi güvenilir çiftte kusursuz, toplamda hedefin hemen altında; hiçbir stres aralığı kaçırılmadı.
+Yalnızca 7 aralık olduğu için tek bir yanlış alarm F1'i 1,00'dan 0,86'ya indiriyor: sonuç umut verici ama örnek az.
+Ekipte F04'ün asıl kanıtı Ahmed Taha'nın KOMATSUNA kuraklık serisi (F1 = 0,95, +56 saat); mısır sonucu bunu destekliyor.
+
+![F1](gorseller_sinan/4_f1.png)
+
+**Erken tespit süresi:** Güvenilir çiftte su 20 Aralık'ta kesildi; ilk "yavaş" aralık 20→21 (1 gün sonra), alarm
+(2 gün üst üste kuralı) 22 Aralık (2 gün sonra). Renk alarmı denemenin sonuna kadar (22 Aralık) hiç gelmedi:
+büyüme alarmı renkten önce, ama "renkten en az 24 saat önce" farkı bu denemede ölçülemiyor (renk alarmı hiç yok).
+
+## 5. Çapraz test: M01 (Ahmed Taha) karanlık ve bozuk kare testleri
+
+Rapor 8.1'e göre her üye başka bir üyenin modülüne test yazar. `tests/test_m01_capraz_sinan.py` (12 test), Ahmed'in
+kendi testlerinin (T-ROB-01) kapsamadığı durumlara bakıyor: sadece ikinci karenin karanlık olması, karanlık eşiğinin
+hemen altı (parlaklık ~13, reddedilir) ve hemen üstü (~20, kabul edilir), Inf değer, boş görüntü, farklı boyutlu kare
+çifti, bembeyaz kare, zaman farkı 0 / negatif ve izin verilen en uzun aralık, yarım kalmış JPEG, uzantısı yanlış ama
+içi sağlam dosya. **Sonuç: M01 12 durumun hepsinde doğru davranıyor** (çökme yok, doğru hata kodu, Q02); açık bulunmadı.
+
+## 6. Sınırlar ve gelecek iş
 
 - F04'teki "renkten en az 24 saat önce" şartı Deneme 3'te ölçülemiyor: kuraklıktan sonra yalnızca 2–3
-  gün var ve renk alarmı hiç gelmedi. Tek deneme ve tek güvenilir çiftle F1 hesaplamak için örnek az.
+  gün var ve renk alarmı hiç gelmedi. Mısırda F1 = 0,86 yalnızca 7 aralıktan; daha fazla deneme gerekir.
 - 4–1 çiftindeki 21 Aralık alarmını tamamlayan iki yavaş aralıktan ilki kuraklık öncesi (oran 0,82, sınır
   0,85'in hemen altında); bu alarm kısmen şansa bağlı. 22 Aralık'ta 1. bitkinin önüne yaprak giriyor.
 - Piksel karşılaştırması büyük bitkiyi biraz kayırabilir; bitkiler çok farklı boydaysa boya göre düzeltme gerekir.
@@ -112,7 +145,7 @@ yanlış alarm sayıldı.
   yapraklar üst üste biniyor, R06).
 - M02 → M03 zincirinde düzgün olmayan büyümede hata hâlâ %5'in üstünde (M02 bilinen açığı).
 
-## 6. Kanıt
+## 7. Kanıt
 
 | Konu | Kod / test | PR |
 |---|---|---|
@@ -120,5 +153,8 @@ yanlış alarm sayıldı.
 | Stres alarmı v1, Deneme 1 | `src/m03/stres.py`, `tests/test_m03_stres.py`, `scripts/m03_misir_*.py` | #5 |
 | Deneme 3, tek kare ölçümü, piksel yöntemi | `scripts/m03_misir_olcum_kare.py`, `scripts/m03_misir_stres.py`, `gunluk_buyume_miktari` | #9 |
 | Maskeli yumuşatma (F03) | `_maskeli_yumusat`, `tests/test_m03_accuracy.py` (Ahmet Eren) | #11 |
+| M01 çapraz testleri | `tests/test_m01_capraz_sinan.py` (12 test) | #13 |
+| F1 hesabı (F04) | `supheli_araliklar`, `alarm_basarisi`, `scripts/m03_misir_stres.py` | #14 |
+| Bu doküman ve görseller | `docs/Hafta2-8_...md`, `docs/gorseller_sinan/` | #12 |
 
-Tüm proje testleri: 143 passed, 1 xfailed (M02 zinciri, bilinen açık).
+Tüm proje testleri (PR #11 ile): 143 passed, 1 xfailed (M02 zinciri, bilinen açık); PR #13 +12 test, PR #14 +3 test.
