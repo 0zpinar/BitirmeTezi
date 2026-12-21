@@ -208,7 +208,7 @@ Tablo 6.2 ablasyon konfigürasyon matrisini, agar plakası için `fg_ratio > 0.4
 |---|---|---|---|
 | Ahmed Taha Özpınar | Tablo 6.2 ablasyon & 4-grup çapraz genelleme, ChronoRoot NIR segmentasyonu, Tip-1..4 hata analizi, F05 Tkinter PC GUI ve depo bakım PR'ı | 16 | Evet (Gemini) |
 | Ahmet Eren Aktaş | (Ahmet Eren'in Hafta 8 kart linklerini ve saatini buraya ekleyin) | - | - |
-| Sinan Kabak | (Sinan'ın Hafta 8 kart linklerini ve saatini buraya ekleyin) | - | - |
+| Sinan Kabak | M03 maskeli yumuşatma, F03 en kötü hata %7,9 → %0,07 (https://trello.com/c/WMXNxAyV, PR #11), M01 çapraz testleri: karanlık/bozuk kare, 12 test (https://trello.com/c/jInMuh6H, PR #13), final raporu M03/F04 bölümü ve görseller (https://trello.com/c/mS9exVs2, PR #12) | 3 | Evet (Claude) |
 
 ## Planlayıp yapamadıklarımız ve nedeni
 1. `Tkinter` masaüstü arayüzünde ölçülen `p95 = 0.032 ms` süresi yalnızca önbellekten kare getirme süresidir; pencerenin ekrana uçtan uca çizim (render) süresi ve Sinan Kabak'ın `M04` GUI geliştirmeleriyle nihai birleştirme 9. haftaya bırakılmıştır.
