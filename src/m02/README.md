@@ -76,3 +76,15 @@ Ahmed'in M01 akış öncesi yumuşak arka plan nötrlemesiyle (`neutralize_backg
 Aberystwyth yapraklarında %0,81'e indi (bkz. `docs/Hafta5_Uctan_Uca_MVP_ve_Ara_Savunma_Raporu.md`).
 Tüm sonuçlar yapay veriden; gerçek yaprak verisinde tekrar ölçülecek.
 
+## Hafta 8: bileşen deneyi (rapor Tablo 6.2, M01 → M02 → M03 zinciri, 48 yapay çift)
+Tek komut: `python scripts/m02_bilesen_deneyi.py`. Ayrıntı: `docs/Hafta8_M02_Bilesen_Deneyi_AhmetEren.md`.
+
+| Satır | Büyüme hızı hatası % (ort. / ortanca, F03 ≤ 5) | F03'ü geçen | Süre p95 sn |
+|---|---|---|---|
+| EXP-0 (Farnebäck, hepsi kapalı) | 29,3 / 29,2 | 0/48 | 0,02 |
+| ABL-1 (TV-L1 + toprak maskesi) | 107,2 / 20,1 | 1/48 | 8,35 |
+| ABL-2 (+ ışık dengeleme) | 18,7 / 12,5 | 8/48 | 8,45 |
+| ABL-3 (+ örtüşme maskesi) | 16,2 / 9,7 | 8/48 | 13,27 |
+| TAM (ABL-3 + kaba-ince + parlama + toprak takası) | 11,4 / 5,6 | 22/48 | 1,42 |
+
+Gölge, parlama ve örtüşme senaryolarında TAM hâlâ F03'ü geçmiyor; nedenleri belgede.
