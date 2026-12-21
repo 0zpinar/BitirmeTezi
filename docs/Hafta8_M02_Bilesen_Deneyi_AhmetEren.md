@@ -184,5 +184,32 @@ Yorum:
   (KOMATSUNA, Aberystwyth; gerçek cevap olmadığı için cevap gerektirmeyen ölçütlerle).
 - F03 yüzde hata olduğu için yavaş büyüyen bitkide (ölçek 1,02, büyüme hızı ~0,04) küçük mutlak
   hatalar büyük yüzdeye dönüşüyor.
-- Bu sonuçlar bulutta, 2 çekirdekli makinede ölçüldü. Süreler yerel bilgisayarda tekrar
-  ölçülecek (6. haftada olduğu gibi).
+- Yukarıdaki sonuçlar bulutta, 2 çekirdekli makinede ölçüldü. Yerel tekrar Bölüm 8'de.
+
+## 8. Yerel bilgisayarda tekrar (21 Aralık)
+
+Komut: `python scripts/m02_sonuc_tablolari.py` (bileşen deneyini de baştan koşturdu).
+Bilgisayar: Windows 11, Intel 13. nesil (20 mantıksal çekirdek), Python 3.14.6, OpenCV 5.1.0,
+1 iş parçacığı.
+
+Bu koşu main'deki M03 ile yapıldı; PR #11'in maskeli yumuşatması henüz main'de değildi. Akış
+aynı: EPE iki koşu arasında en fazla 0,03 px farklı. Büyüme hızı ise M03'ün yumuşatmasına bağlı
+olduğu için farklı çıktı. PR #11 birleşince aynı komut bulut sonuçlarını verir.
+
+| Satır | Büyüme hızı hatası % (ort. / ortanca) | F03'ü geçen | M02 süresi ort / p95 sn |
+|---|---|---|---|
+| EXP-0 | 31,1 / 31,1 | 0/48 | 0,03 / 0,07 |
+| ABL-1 | 109,1 / 24,6 | 0/48 | 1,13 / 3,12 |
+| ABL-2 | 23,7 / 17,1 | 6/48 | 1,71 / 4,70 |
+| ABL-3 | 20,3 / 15,8 | 5/48 | 2,96 / 7,70 |
+| TAM | 13,5 / 4,8 | 25/48 | 1,03 / 3,43 |
+| TAM (Farnebäck) | 18,2 / 17,3 | 7/48 | 0,20 / 0,68 |
+
+- Satırların sırası bulutla aynı: TAM en iyi, ışık dengelemesiz TV-L1 (ABL-1) en kötü.
+- Erken tespit serisinde 64 alarm gününden 8'i değişti, yanlış alarmların hiçbiri değişmedi. Kaçırma ve yanlış
+  alarm sayıları bulutla aynı: ışık dengelemeli satırlarda kaçırma yok ve 8'de 1 yanlış alarm, ABL-1'de
+  1 kaçırma ve 4/8 yanlış alarm.
+- **Süre:** TAM'ın ortalaması bulutla benzer (1,03 sn), ama p95 3,43 sn çıktı ve Q01'i (≤ 2 sn) aştı.
+  Bilgisayar koşu sırasında başka işler için de kullanılıyordu; EXP-0'ın süresi bile bulutun 3 katı
+  (0,07 / 0,02 sn). 6. haftadaki boş bilgisayar ölçümünde TV-L1 tam p95 1,21 sn idi. Q01 için boş
+  bilgisayarda tekrar ölçülmeli.

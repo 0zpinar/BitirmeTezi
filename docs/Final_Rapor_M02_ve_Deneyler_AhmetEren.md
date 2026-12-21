@@ -92,6 +92,10 @@ Raporun "ne ölçülecek" sütununa cevaplar:
   4'ünde yanlış alarm veriyor. Renk alarmına göre erken tespit süresi ve F1 gerçek veride Sinan'ın
   bölümünde.
 
+Sayılar bulut ölçümü ve PR #11'in M03'üyle. Yerel bilgisayarda main'deki M03 ile yapılan tekrarda
+satır sırası aynı, TAM %13,5 / 4,8 (25/48). Yerel süre ölçümü bilgisayar meşgulken yapıldı
+(TAM p95 3,43 sn); boş bilgisayarda tekrar ölçülmeli. Ayrıntı: Hafta 8 belgesi Bölüm 8.
+
 Tek bileşen çıkarma (TAM'dan): anlamlı katkılar kaba-ince hizalama (+4,7 puan, p = 0,014), toprak
 takası (+1,8, p = 0,006) ve TV-L1'in Farnebäck'e üstünlüğü (+2,0, p = 0,014). Ayrıntı:
 `docs/Hafta8_M02_Bilesen_Deneyi_AhmetEren.md`.
