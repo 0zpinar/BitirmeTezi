@@ -21,7 +21,12 @@ import cv2
 import numpy as np
 
 from common.contracts import M01Output, RawFramePair
-from common.errors import InvalidFrameError
+from common.errors import (
+    ERR_RESOLUTION_MISMATCH,
+    CorruptInputError,
+    InvalidFrameError,
+    PlantKinematicsError,
+)
 from m01.schema import PlantSequenceLoader
 
 if TYPE_CHECKING:
@@ -193,12 +198,16 @@ def run_m01_timeseries(
     mode: Literal["consecutive", "isophase_24h"] = "consecutive",
     step: int = 1,
     calibration_window_hours: float = 48.0,
+    isolate_corrupt_frames: bool = True,
+    max_input_dim: int | None = None,
 ) -> SequenceM01RunResult:
     """Bölüm 5.1 Adım 4 & Bölüm 5.3: 10 günlük bitki serisini şeffaf hata kaydıyla M01'den geçirir.
 
     İlk kalibrasyon periyodundaki (varsayılan 48 saat, Rapor Bölüm 3.2 s. 7) geçerli
     karelerden ortalama kamera-bitki mesafesi z0_mm değerini kilitler ve tüm geçerli
     M01Output nesnelerinin diagnostics['sequence_z0_mm'] alanına yazar.
+    `isolate_corrupt_frames=True` iken dizi ortasındaki bozuk PNG veya çözünürlük uyuşmazlığı
+    tüm seriyi durdurmak yerine şeffaf biçimde `skipped_steps` içine kaydedilir.
     """
     if preprocessor is None:
         from m01.preprocessing import M01Preprocessor as _M01Preprocessor
@@ -206,26 +215,90 @@ def run_m01_timeseries(
         m01 = _M01Preprocessor()
     else:
         m01 = preprocessor
-    pair_iter = (
-        loader.iter_isophase_pairs(target_hours=24.0)
-        if mode == "isophase_24h"
-        else loader.iter_pairs(step=step)
-    )
+
+    index_pairs: list[tuple[int, int, float]] = []
+    if mode == "isophase_24h":
+        times = np.array([r.elapsed_hours for r in loader.records], dtype=np.float64)
+        for i, r0 in enumerate(loader.records):
+            diffs = np.abs((times - r0.elapsed_hours) - 24.0)
+            j = int(np.argmin(diffs))
+            if j > i and diffs[j] <= 0.5:
+                index_pairs.append((i, j, 24.0))
+    else:
+        if step < 1:
+            raise ValueError("Adım (step) >= 1 olmalıdır.")
+        for i in range(len(loader.records) - step):
+            index_pairs.append((i, i + step, float(loader.expected_period_hours * step)))
 
     valid_items: list[tuple[RawFramePair, M01Output]] = []
     skipped: list[SkippedStepRecord] = []
 
-    for pair in pair_iter:
+    for i, j, exp_dt in index_pairs:
+        r0, r1 = loader.records[i], loader.records[j]
         try:
+            img0, dep0, msk0 = loader._read_single(r0)
+            img1, dep1, msk1 = loader._read_single(r1)
+            # Çözünürlük uyuşmazlığını max_input_dim ölçeklemesinden önce denetle (Q02 şeffaflığı)
+            if img0.shape != img1.shape:
+                raise PlantKinematicsError(
+                    ERR_RESOLUTION_MISMATCH,
+                    f"Ardışık kare boyutları uyuşmuyor: {img0.shape} vs {img1.shape}",
+                )
+
+            if max_input_dim is not None and max_input_dim > 0:
+                h0, w0 = img0.shape[:2]
+                if max(h0, w0) > max_input_dim:
+                    sc = float(max_input_dim) / float(max(h0, w0))
+                    nw, nh = max(32, int(round(w0 * sc))), max(32, int(round(h0 * sc)))
+                    img0 = cv2.resize(img0, (nw, nh), interpolation=cv2.INTER_AREA)
+                    img1 = cv2.resize(img1, (nw, nh), interpolation=cv2.INTER_AREA)
+                    if dep0 is not None:
+                        dep0 = cv2.resize(dep0, (nw, nh), interpolation=cv2.INTER_NEAREST)
+                    if dep1 is not None:
+                        dep1 = cv2.resize(dep1, (nw, nh), interpolation=cv2.INTER_NEAREST)
+                    if msk0 is not None:
+                        msk0 = cv2.resize(msk0, (nw, nh), interpolation=cv2.INTER_NEAREST)
+                    if msk1 is not None:
+                        msk1 = cv2.resize(msk1, (nw, nh), interpolation=cv2.INTER_NEAREST)
+
+            pair = RawFramePair(
+                dataset_name=loader.dataset_name,
+                plant_id=loader.plant_id,
+                img_t=img0,
+                img_t1=img1,
+                timestamp_t_hours=r0.elapsed_hours,
+                timestamp_t1_hours=r1.elapsed_hours,
+                expected_period_hours=exp_dt,
+                modality=loader.modality,
+                depth_t=dep0,
+                depth_t1=dep1,
+                gt_mask_t=msk0,
+                gt_mask_t1=msk1,
+                frame_id_t=r0.frame_id,
+                frame_id_t1=r1.frame_id,
+            )
             out = m01.process(pair)
             valid_items.append((pair, out))
         except InvalidFrameError as exc:
             skipped.append(
                 SkippedStepRecord(
-                    frame_id_t=pair.frame_id_t,
-                    frame_id_t1=pair.frame_id_t1,
-                    timestamp_t_hours=pair.timestamp_t_hours,
-                    timestamp_t1_hours=pair.timestamp_t1_hours,
+                    frame_id_t=r0.frame_id,
+                    frame_id_t1=r1.frame_id,
+                    timestamp_t_hours=r0.elapsed_hours,
+                    timestamp_t1_hours=r1.elapsed_hours,
+                    error_code=exc.code,
+                    reason=str(exc),
+                )
+            )
+        except (CorruptInputError, PlantKinematicsError) as exc:
+            if not isolate_corrupt_frames:
+                raise
+            skipped.append(
+                SkippedStepRecord(
+                    frame_id_t=r0.frame_id,
+                    frame_id_t1=r1.frame_id,
+                    timestamp_t_hours=r0.elapsed_hours,
+                    timestamp_t1_hours=r1.elapsed_hours,
                     error_code=exc.code,
                     reason=str(exc),
                 )

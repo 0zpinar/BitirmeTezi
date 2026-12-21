@@ -140,6 +140,17 @@ def extrapolate_flow_outside_mask(
                 out[..., ch] = gaussian_filter(out[..., ch], sigma=smooth_sigma, mode="nearest")
         return out
 
+    h_m, w_m = mask_u8.shape[:2]
+    if max(h_m, w_m) >= 768:
+        # HD (>= 768 px) karelerde dış-uzatma mesafe dönüşümünü 0.5x ölçekte hızlandırıp tam ızgaraya aktar
+        sub_m = mask_u8[::2, ::2]
+        if np.any(sub_m) and not np.all(sub_m):
+            sub_ext = extrapolate_flow_outside_mask(flow_px[::2, ::2], sub_m, smooth_sigma=smooth_sigma * 0.5)
+            ext_up = cv2.resize(sub_ext, (w_m, h_m), interpolation=cv2.INTER_LINEAR)
+            if smooth_sigma > 0:
+                ext_up = cv2.GaussianBlur(ext_up, (0, 0), sigmaX=smooth_sigma * 0.5, borderType=cv2.BORDER_REPLICATE)
+            return ext_up.astype(np.float32)
+
     # distanceTransformWithLabels: mask==0 piksellerine en yakın mask>0 pikselinin indisini atar
     inv_u8 = np.where(mask_u8 == 0, 1, 0).astype(np.uint8)
     _, labels = cv2.distanceTransformWithLabels(
@@ -1073,23 +1084,35 @@ def run_plant_mvp_sequence(
     dataset_name: str = "komatsuna",
     modality: Literal["RGB", "RGB-D", "NIR"] = "RGB-D",
     expected_period_hours: float = 4.0,
-    flow_method: Literal["tvl1", "farneback"] = "tvl1",
+    flow_method: Literal["tvl1", "farneback", "r03_dis"] = "tvl1",
     seed: int = 42,
     focal_length_px: float = 580.0,
     step: int = 1,
+    m01_config: M01Config | None = None,
+    max_input_dim: int | None = None,
 ) -> MVPSequenceReport:
     """Seçilen bir bitki klasörünü M01 -> M02 -> M03 sözleşmeleri üzerinden uçtan uca koşturur."""
     np.random.seed(seed)
     cv2.setRNGSeed(seed)
 
-    cfg = M01Config(
+    cfg = m01_config or M01Config(
         enable_alignment=True,
         depth_border_erosion_px=3,
         anchor_relative_depth=False,
         pre_flow_roi_isolation=True,
     )
     m01 = M01Preprocessor(cfg)
-    base_m02: OpticalFlowEngineBase = TVL1Engine() if flow_method == "tvl1" else FarnebackEngine()
+    if flow_method == "r03_dis":
+        from verification.week6_method_b_r03 import R03DisOpticalFlowEngine
+
+        base_m02: OpticalFlowEngineBase = R03DisOpticalFlowEngine(with_confidence=True)
+        resolved_engine_name = "method_b_r03_dis"
+    elif flow_method == "farneback":
+        base_m02 = FarnebackEngine()
+        resolved_engine_name = base_m02.method_name
+    else:
+        base_m02 = TVL1Engine()
+        resolved_engine_name = base_m02.method_name
     m02 = SceneFlow4DM02Adapter(base_engine=base_m02, focal_length_px=focal_length_px)
     m03 = MVP4DKinematicsAnalyzer(smooth_sigma=2.0, focal_length_px=focal_length_px)
 
@@ -1099,7 +1122,13 @@ def run_plant_mvp_sequence(
         expected_period_hours=expected_period_hours,
         modality=modality,
     )
-    seq_m01 = run_m01_timeseries(loader, preprocessor=m01, mode="consecutive", step=step)
+    seq_m01 = run_m01_timeseries(
+        loader,
+        preprocessor=m01,
+        mode="consecutive",
+        step=step,
+        max_input_dim=max_input_dim,
+    )
     skipped_t0s = {round(sk.timestamp_t_hours, 3) for sk in seq_m01.skipped_steps}
 
     steps: list[MVPStepRecord] = []
@@ -1190,7 +1219,7 @@ def run_plant_mvp_sequence(
 
     # Doğrudan It -> It+24sa eş-faz çiftleri (ADR-03 & Bölüm 4.1 M03)
     iso_steps: list[MVPStepRecord] = []
-    iso_m01 = run_m01_timeseries(loader, preprocessor=m01, mode="isophase_24h")
+    iso_m01 = run_m01_timeseries(loader, preprocessor=m01, mode="isophase_24h", max_input_dim=max_input_dim)
     for pair_iso, out1_iso in iso_m01.valid_outputs:
         out2_iso = m02.compute_flow(out1_iso)
         out3_iso = m03.analyze(out1_iso, out2_iso)
@@ -1244,7 +1273,7 @@ def run_plant_mvp_sequence(
         dataset_name=dataset_name,
         plant_id=loader.plant_id,
         modality=modality,
-        engine_name=m02.method_name,
+        engine_name=resolved_engine_name,
         seed=seed,
         reference_z0_mm=round(seq_m01.reference_z0_mm, 2),
         steps=steps,
@@ -1291,16 +1320,21 @@ def benchmark_q01_hd_latency(
     base_img_t: np.ndarray,
     base_img_t1: np.ndarray,
     num_runs: int = 5,
-    flow_method: Literal["tvl1", "farneback"] = "farneback",
+    flow_method: Literal["tvl1", "farneback", "r03_dis"] = "farneback",
 ) -> dict[str, Any]:
     """Q01 Kalite Kısıtı: 1024x1024 px çözünürlükte M01 -> M02 -> M03 uçtan uca gecikme ölçümü (p95 <= 1.8 sn)."""
     hd_t = cv2.resize(base_img_t, (1024, 1024), interpolation=cv2.INTER_LINEAR)
     hd_t1 = cv2.resize(base_img_t1, (1024, 1024), interpolation=cv2.INTER_LINEAR)
 
     m01 = M01Preprocessor(M01Config(enable_alignment=False, pre_flow_roi_isolation=True))
-    eng: OpticalFlowEngineBase = (
-        TVL1Engine(with_confidence=False) if flow_method == "tvl1" else FarnebackEngine(with_confidence=True)
-    )
+    if flow_method == "r03_dis":
+        from verification.week6_method_b_r03 import R03DisOpticalFlowEngine
+
+        eng: OpticalFlowEngineBase = R03DisOpticalFlowEngine(with_confidence=False)
+    elif flow_method == "tvl1":
+        eng = TVL1Engine(with_confidence=False)
+    else:
+        eng = FarnebackEngine(with_confidence=True)
     m02 = SceneFlow4DM02Adapter(base_engine=eng)
     m03 = MVP4DKinematicsAnalyzer(smooth_sigma=2.0)
 
