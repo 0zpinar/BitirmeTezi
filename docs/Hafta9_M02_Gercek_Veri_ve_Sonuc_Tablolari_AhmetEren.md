@@ -108,3 +108,16 @@ günleri: alan 9 000–14 000 px'e ulaşınca yapraklar üst üste biniyor (IoU 
   `m02_gercek_veri.py --dataset aberystwyth --period 0.25` aynı ölçümü yapar, ancak etiketli kare
   gerektirir.
 - Bu sonuçlara göre yöntem seçimini otomatikleştiren bir kural yazılmadı.
+
+## 6. Haftalık 4 soru (Bölüm 8.4) – Hafta 9
+
+1. **Çözülen problem:** Gerçek hareketin bilinmediği gerçek veride M02'yi ölçmek ve tüm M02
+   deneylerini tek komutla üretmek.
+2. **Karar:** EPE yerine veri setinin kendi yaprak etiketleri kullanıldı: maske taşıma IoU ve
+   alan büyümesi uyumu. Yalnızca görüntü uyum hatası tek başına yetmez, çünkü akış yanlış yere
+   giderek de parlaklığı eşleyebilir. Yöntem seçimi tek bir "en iyi"ye bağlanmadı, çünkü sonuç
+   veriye göre değişti.
+3. **Kanıt:** `tests/test_m02_week9.py` (4 test). KOMATSUNA'da 295 çift; sıra dev, val ve test
+   bitkilerinde aynı. `m02_sonuc_tablolari.py` bulutta ve yerel bilgisayarda çalıştı.
+4. **Risk:** Final savunmada beklenmedik girdi. B-planı: M02 girdi denetimi ve dokusuz kare
+   kontrolü (Hafta 10).

@@ -213,3 +213,15 @@ olduğu için farklı çıktı. PR #11 birleşince aynı komut bulut sonuçları
   Bilgisayar koşu sırasında başka işler için de kullanılıyordu; EXP-0'ın süresi bile bulutun 3 katı
   (0,07 / 0,02 sn). 6. haftadaki boş bilgisayar ölçümünde TV-L1 tam p95 1,21 sn idi. Q01 için boş
   bilgisayarda tekrar ölçülmeli.
+
+## 9. Haftalık 4 soru (Bölüm 8.4) – Hafta 8
+
+1. **Çözülen problem:** Rapor Tablo 6.2'nin bileşen deneyi. Her bileşenin katkısı zincirin
+   tamamıyla ve bilinen cevapla ölçüldü.
+2. **Karar:** Rapor satırları birebir korundu. M02'nin sonradan eklenen bileşenleri için ayrı bir
+   "tam sistemden tek bileşen çıkarma" bloğu eklendi; böylece rapor satırları değiştirilmeden her
+   bileşen ayrı ölçülebildi. Ortalama yerine senaryo bazında da raporlandı, çünkü bazı
+   bileşenler bir senaryoda yararlı, başka birinde zararlı.
+3. **Kanıt:** `tests/test_m02_week8.py` (10 test). 48 çiftte eşleştirilmiş Wilcoxon + Holm.
+   TAM ortanca %5,6. Anlamlı katkılar: kaba-ince, toprak takası ve TV-L1.
+4. **Risk:** Sonuçlar yapay veriden. B-planı: KOMATSUNA'da gerçek veri denemesi (Hafta 9).
