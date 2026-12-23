@@ -154,7 +154,7 @@ içi sağlam dosya. **Sonuç: M01 12 durumun hepsinde doğru davranıyor** (çö
 | Deneme 3, tek kare ölçümü, piksel yöntemi | `scripts/m03_misir_olcum_kare.py`, `scripts/m03_misir_stres.py`, `gunluk_buyume_miktari` | #9 |
 | Maskeli yumuşatma (F03) | `_maskeli_yumusat`, `tests/test_m03_accuracy.py` (Ahmet Eren) | #11 |
 | M01 çapraz testleri | `tests/test_m01_capraz_sinan.py` (12 test) | #13 |
-| F1 hesabı (F04) | `supheli_araliklar`, `alarm_basarisi`, `scripts/m03_misir_stres.py` | #14 |
+| F1 hesabı (F04) | `supheli_araliklar`, `alarm_basarisi`, `scripts/m03_misir_stres.py` | #16 |
 | Bu doküman ve görseller | `docs/Hafta2-8_...md`, `docs/gorseller_sinan/` | #12 |
 
-Tüm proje testleri (PR #11 ile): 143 passed, 1 xfailed (M02 zinciri, bilinen açık); PR #13 +12 test, PR #14 +3 test.
+Tüm proje testleri (PR #11 ile): 143 passed, 1 xfailed (M02 zinciri, bilinen açık); PR #13 +12 test, PR #16 +3 test.
