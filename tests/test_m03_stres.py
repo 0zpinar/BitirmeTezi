@@ -3,7 +3,9 @@
 import numpy as np
 import pytest
 
-from m03.stres import gunluk_buyume_hizi, gunluk_buyume_miktari, renk_alarmi, stres_alarmi
+from m03.stres import (
+    alarm_basarisi, gunluk_buyume_hizi, gunluk_buyume_miktari, renk_alarmi, stres_alarmi, supheli_araliklar,
+)
 
 def test_buyume_hizi_basit():
     # 100 -> 110 -> 121: her gün %10
@@ -87,6 +89,28 @@ def test_piksel_yontemi_boy_farkinda_yanlis_alarm_vermez():
     assert stres_alarmi(gunluk_buyume_miktari(buyuk), gunluk_buyume_miktari(kucuk)) is None
 
     
+def test_alarm_basarisi_elle_hesapla_ayni():
+    # 5 aralık: alarm 2 kez haklı (DP), 1 kez boşuna (YP), 1 kez kaçırdı (YN), 1 kez doğru sustu (DN)
+    b = alarm_basarisi([True, False, True, True, False], [True, False, True, False, True])
+    assert (b["dp"], b["yp"], b["yn"], b["dn"]) == (2, 1, 1, 1)
+    assert b["kesinlik"] == pytest.approx(2 / 3)
+    assert b["duyarlilik"] == pytest.approx(2 / 3)
+    assert b["f1"] == pytest.approx(2 / 3)
+
+
+def test_alarm_basarisi_kusursuz_ve_hic_alarm_yok():
+    assert alarm_basarisi([True, False], [True, False])["f1"] == 1.0
+    # Hiç alarm vermeyen sistem: sıfıra bölme hatası olmamalı, F1 = 0
+    assert alarm_basarisi([False, False], [True, False])["f1"] == 0.0
+
+
+def test_supheli_araliklar_stres_alarmi_ile_ayni_kural():
+    susuz = np.array([10.0, 5.0, 4.0, 9.0])
+    kontrol = np.array([10.0, 10.0, 10.0, 10.0])
+    assert supheli_araliklar(susuz, kontrol, esik=0.15).tolist() == [False, True, True, False]
+    assert stres_alarmi(susuz, kontrol, esik=0.15, ust_uste=2) == 3   # 2. ve 3. aralık üst üste şüpheliif __name__ == "__main__":
+
+
 if __name__ == "__main__":
     from pathlib import Path
     import sys

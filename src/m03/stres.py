@@ -99,3 +99,42 @@ def renk_alarmi(
         if sayac >= ust_uste:
             return gun
     return None
+
+
+
+
+
+
+def supheli_araliklar(hiz_susuz: np.ndarray, hiz_kontrol: np.ndarray, esik: float = 0.15) -> np.ndarray:
+    """Her aralık için "susuz bitki kontrolden belirgin yavaş mı?" sorusunun cevabı (True/False).
+
+    stres_alarmi ile aynı kural: kontrol büyüdüyse ve susuz, kontrolün (1 - esik) katının altındaysa şüpheli.
+    """
+    s = np.asarray(hiz_susuz, dtype=float)
+    k = np.asarray(hiz_kontrol, dtype=float)
+    if s.shape != k.shape:
+        raise ValueError("İki bitkinin aralık sayısı aynı olmalı.")
+    return (k > 0) & (s < (1 - esik) * k)
+
+
+def alarm_basarisi(tahmin: list[bool] | np.ndarray, gercek: list[bool] | np.ndarray) -> dict[str, float]:
+    """Alarmın isabeti (F04, hedef F1 >= 0,88). Her aralık için tahmin (şüpheli mi?) ile gerçeği karşılaştırır.
+
+    DP (doğru pozitif): stres var, alarm da dedi.   YP (yanlış pozitif): stres yok, alarm boşuna dedi.
+    YN (yanlış negatif): stres var, alarm kaçırdı.  DN (doğru negatif): stres yok, alarm da demedi.
+    Kesinlik = DP / (DP + YP): "alarm dediğinde ne kadar haklı?"
+    Duyarlılık = DP / (DP + YN): "gerçek stresin ne kadarını yakaladı?"
+    F1 = ikisinin harmonik ortalaması: biri bile kötüyse F1 düşük çıkar.
+    """
+    t = np.asarray(tahmin, dtype=bool)
+    g = np.asarray(gercek, dtype=bool)
+    if t.shape != g.shape:
+        raise ValueError("Tahmin ve gerçek aynı uzunlukta olmalı.")
+    dp = int(np.sum(t & g))
+    yp = int(np.sum(t & ~g))
+    yn = int(np.sum(~t & g))
+    dn = int(np.sum(~t & ~g))
+    kesinlik = dp / (dp + yp) if dp + yp else 0.0
+    duyarlilik = dp / (dp + yn) if dp + yn else 0.0
+    f1 = 2 * kesinlik * duyarlilik / (kesinlik + duyarlilik) if kesinlik + duyarlilik else 0.0
+    return {"dp": dp, "yp": yp, "yn": yn, "dn": dn, "kesinlik": kesinlik, "duyarlilik": duyarlilik, "f1": f1}
