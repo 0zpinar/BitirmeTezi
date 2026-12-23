@@ -246,7 +246,3 @@ python -m venv .venv
 
 ---
 
-## Git ve Trello Çalışma Kuralları
-1. Her commit mesajında ilgili Trello kart numarasını belirtin (ör. `#12 M01 Plant-ID ayrık bölme eklendi`).
-2. AI yardımıyla yazılan veya düzenlenen kod commit'lerinin başına `[AI]` ekleyin (ör. `[AI] #14 T-VER-01 sentetik bükülme simülatörü eklendi`).
-3. Modüller arası veri aktarımında yalnızca `src/common/contracts.py` içindeki veri sınıflarını (`RawFramePair`, `M01Output`, `M02Output`, `M03Output`) kullanın.
