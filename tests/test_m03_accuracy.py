@@ -6,7 +6,9 @@ CEVABI BİLİNEN durumlarda büyüme hızını ne kadar doğru bulduğunu ölçe
 Kullanılan veri: M02'nin yapay büyüme üreteci (m02.synth) — her pikselin gerçek kayması ve
 gerçek diverjansı bilinir. Hepsi sabit tohumlu, internet ve veri seti gerektirmez.
 
-İki test bilinen bir açığı belgeler (pytest.mark.xfail, strict=True). Açık kapatıldığında
+Bir test bilinen bir açığı belgeler (pytest.mark.xfail, strict=True). İlk açık (M03 σ=2
+yumuşatmasının kenarda toprağı ortalamaya katması) Sinan'ın PR #11'iyle (maskeli yumuşatma)
+kapandı; o testin işareti kaldırıldı. Açık kapatıldığında
 test "XPASS" olur ve strict olduğu için kırmızıya döner: o zaman işaret kaldırılmalıdır.
 
 Sorumlu: Ahmet Eren Aktaş
@@ -154,11 +156,7 @@ def test_low_confidence_region_is_excluded_and_warned():
 # ---------------------------------------------------------------------------
 # 2) Bilinen açıklar (xfail, strict): kapatıldığında testler kendiliğinden haber verir
 # ---------------------------------------------------------------------------
-@pytest.mark.xfail(strict=True, reason=(
-    "Bilinen açık (M03): sigma=2 yumuşatma yaprak kenarında topraktaki sıfır akışı da "
-    "ortalamaya katıyor; kenardan 2–5 px'lik bantta büyüme gerçek akışla bile ~%37 düşük "
-    "çıkıyor. Düzgün olmayan büyümede bu yüzden hata 6 bitkide %3–8 (en kötü %7,9). Öneri: maskeli "
-    "(normalize) yumuşatma: G*(u·m) / G*(m). Prototipte ortalama hata %5,4 -> %2,2'ye indi."))
+
 def test_nonuniform_growth_within_f03_on_true_flow():
     errs = []
     for seed in range(40, 46):
@@ -171,8 +169,9 @@ def test_nonuniform_growth_within_f03_on_true_flow():
 
 @pytest.mark.xfail(strict=True, reason=(
     "Bilinen açık (M02 -> M03 zinciri): ince rozet yapraklarında akış düzgün olmayan büyümeyi "
-    "eksik ölçüyor. Hafta 7'de toprak takası (bg_swap) eklendi: 4 bitkide zincir hatası "
-    "%6–21'den %1–16'ya indi ama %5 hedefi henüz tutmuyor (hep eksik yönde)."))
+    "eksik ölçüyor. Hafta 7'de toprak takası (bg_swap), Hafta 8'de M03 maskeli yumuşatma (PR #11) "
+    "eklendi: 4 bitkide zincir hatası %6–21'den %1–11'e indi ama %5 hedefi henüz her bitkide "
+    "tutmuyor (hep eksik yönde)."))
 def test_chain_m01_m02_m03_within_f03():
     errs = []
     for seed in (40, 41, 42, 43):

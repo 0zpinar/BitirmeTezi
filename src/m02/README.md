@@ -16,6 +16,9 @@ Sorumlu: **Ahmet Eren Aktaş**
 | `scenarios.py` (ek) | 6 | `make_overlap_pair`: Tip-1 yaprak örtüşmesi; kapanan noktalar biliniyor. |
 | `metrics.py` (ek) | 6 | Diverjans hatası (M03 formülü), seyreltme eğrisi / AUSE, örtüşme yakalama ve yanlış alarm oranı. |
 | `flow.py` (ek) | 7 | Kaba-ince akışta toprak takası `bg_swap` (ışığı uydurulmuş kare1 toprağı): yaprak kenarında eksik ölçülen büyümeyi azaltır. `RECOMMENDED` ve `measure_motion` kullanıyor; motorlarda `TVL1Engine(bg_swap=True)` seçeneği. |
+| `ablation.py` | 8 | Bileşen deneyi (rapor Tablo 6.2: EXP-0, ABL-1..3 + tam sistemden tek bileşen çıkarma), M01 → M02 → M03 zinciriyle; yapay kuraklık serisinde alarm. |
+| `engines.py` (ek) | 10 | Girdi denetimi: boyut farkı ve NaN için kodlu hata; siyah / düz karede güven 0 (M03 düşük güven uyarısı verir). |
+| `realdata.py` | 9 | Gerçek veride deneme (KOMATSUNA): maske taşıma IoU, görüntü uyumu, alan büyümesi uyumu, süre. |
 | `compare.py` | 6 | Adil karşılaştırma: aynı veri (ayarda kullanılmamış tohumlar), aynı bilgisayar ve iş parçacığı, ısınma, karışık sıra, her bileşen iki yönteme de; eşleştirilmiş Wilcoxon + bootstrap. |
 
 ## Komutlar
@@ -24,7 +27,7 @@ Sorumlu: **Ahmet Eren Aktaş**
 .\.venv\Scripts\python.exe scripts/m02_run_experiment.py --split test  # -> outputs/m02/summary.md
 .\.venv\Scripts\python.exe scripts/m02_run_scenarios.py --n-plants 5 # -> outputs/m02/scenarios.md
 .\.venv\Scripts\python.exe scripts/m02_compare_methods.py         # Hafta 6 -> outputs/m02/karsilastirma/summary.md (~15-20 dk)
-.\.venv\Scripts\pytest.exe tests/test_m02_synth.py tests/test_m02_flow.py tests/test_m02_week3.py tests/test_m02_week5.py tests/test_m02_week6.py tests/test_m02_week7.py
+.\.venv\Scripts\pytest.exe tests/test_m02_synth.py tests/test_m02_flow.py tests/test_m02_week3.py tests/test_m02_week5.py tests/test_m02_week6.py tests/test_m02_week7.py tests/test_m02_week8.py tests/test_m02_week9.py tests/test_m02_week10.py
 ```
 
 Deney betikleri tablo için ek olarak `pandas` ve `tabulate` ister
@@ -76,3 +79,26 @@ Ahmed'in M01 akış öncesi yumuşak arka plan nötrlemesiyle (`neutralize_backg
 Aberystwyth yapraklarında %0,81'e indi (bkz. `docs/Hafta5_Uctan_Uca_MVP_ve_Ara_Savunma_Raporu.md`).
 Tüm sonuçlar yapay veriden; gerçek yaprak verisinde tekrar ölçülecek.
 
+## Hafta 8: bileşen deneyi (rapor Tablo 6.2, M01 → M02 → M03 zinciri, 48 yapay çift)
+Tek komut: `python scripts/m02_bilesen_deneyi.py`. Ayrıntı: `docs/Hafta8_M02_Bilesen_Deneyi_AhmetEren.md`.
+
+| Satır | Büyüme hızı hatası % (ort. / ortanca, F03 ≤ 5) | F03'ü geçen | Süre p95 sn |
+|---|---|---|---|
+| EXP-0 (Farnebäck, hepsi kapalı) | 29,3 / 29,2 | 0/48 | 0,02 |
+| ABL-1 (TV-L1 + toprak maskesi) | 107,2 / 20,1 | 1/48 | 8,35 |
+| ABL-2 (+ ışık dengeleme) | 18,7 / 12,5 | 8/48 | 8,45 |
+| ABL-3 (+ örtüşme maskesi) | 16,2 / 9,7 | 8/48 | 13,27 |
+| TAM (ABL-3 + kaba-ince + parlama + toprak takası) | 11,4 / 5,6 | 22/48 | 1,42 |
+
+Gölge, parlama ve örtüşme senaryolarında TAM hâlâ F03'ü geçmiyor; nedenleri belgede.
+
+## Hafta 9: gerçek veride deneme (KOMATSUNA, 5 bitki, 295 çift) ve tek komutla tablolar
+`python scripts/m02_gercek_veri.py`, tüm tablolar: `python scripts/m02_sonuc_tablolari.py`.
+Ayrıntı: `docs/Hafta9_M02_Gercek_Veri_ve_Sonuc_Tablolari_AhmetEren.md`.
+
+| Satır | Maske taşıma IoU (sıfır akış 0,840) | Alan büyümesiyle r | Süre p95 sn |
+|---|---|---|---|
+| TAM (TV-L1) | 0,880 | 0,52 | 1,18 |
+| TAM (Farnebäck) | 0,923 | 0,85 | 0,25 |
+
+Bu veride (düşük çözünürlük, düz yaprak) Farnebäck daha iyi; yöntem seçimi veriye bağlı.

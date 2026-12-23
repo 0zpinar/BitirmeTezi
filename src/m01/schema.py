@@ -142,6 +142,10 @@ def write_standard_plant_sequence(
 
     plant_dir = Path(plant_dir)
     plant_dir.mkdir(parents=True, exist_ok=True)
+    # Yeniden dönüştürmelerde önceki koşudan kalan yetim (stale) kare/maske/derinlik dosyalarını temizle
+    for pattern in ("rgb_*.png", "depth_*.png", "mask_*.png"):
+        for stale_file in plant_dir.glob(pattern):
+            stale_file.unlink(missing_ok=True)
     csv_path = plant_dir / "timestamps.csv"
 
     with csv_path.open("w", newline="", encoding="utf-8") as f:

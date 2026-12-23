@@ -40,10 +40,19 @@ class M01Config:
     default_z0_mm: float = 530.0             # ADR-03: Varsayılan kamera-bitki mesafesi [mm]
     anchor_relative_depth: bool = False      # ADR-03: Göreli/kaymalı derinliği arka plana çıpala
     pre_flow_roi_isolation: bool = False     # ADR-01 (S2): Akış öncesi durağan toprak dokusunu yumuşak nötrle
+    max_brightness: float = 248.0            # Q02 / Bölüm 5.3: Aşırı pozlanmış (LED flaş) kare üst eşiği
+    max_saturation_ratio: float = 0.85       # Q02: >= 252 doygun piksel oranı üst eşiği
+    camera_mode: str = "standard"            # "standard" (RGB/RGB-D/NIR) veya "NGB" (R=NIR yan-görünüm mısır)
+    blur_warning_laplacian_var: float = 12.0 # Bölüm 5.3: Kamera odak kayması (defocus blur) tanı eşiği
+
+
+_LOG_LUT_256 = np.log(np.arange(256, dtype=np.float32) + 1.0)
 
 
 def _inpaint_specular_highlights(rgb_uint8: np.ndarray, threshold: int = 250) -> np.ndarray:
     """Tip-4 Hata Önlemi: Doygun (parlayan) pikselleri tespit edip komşularıyla doldurur."""
+    if max(rgb_uint8.shape[:2]) >= 768 and int(np.max(rgb_uint8[::2, ::2])) < threshold:
+        return rgb_uint8
     if rgb_uint8.ndim == 2:
         sat_mask = (rgb_uint8 >= threshold).astype(np.uint8) * 255
     else:
@@ -68,6 +77,11 @@ def segment_plant_roi(
     """RGB (ExG + LAB a* + Otsu + Bağlı Bileşen Yosun Filtresi) veya NIR bitki maskesi üretir."""
     cfg = config or M01Config()
     h, w = img.shape[:2]
+
+    if modality != "NIR" and img.ndim == 3 and max(h, w) >= 768:
+        small_img = cv2.resize(img, (max(32, w // 2), max(32, h // 2)), interpolation=cv2.INTER_AREA)
+        small_mask = segment_plant_roi(small_img, modality=modality, config=cfg)
+        return cv2.resize(small_mask, (w, h), interpolation=cv2.INTER_NEAREST)
 
     if modality == "NIR" or img.ndim == 2:
         gray = img if img.ndim == 2 else cv2.cvtColor(img, cv2.COLOR_RGB2GRAY)
@@ -217,18 +231,62 @@ def normalize_illumination_pair(
         return f_t.astype(np.float32), f_t1.astype(np.float32)
 
     # RGB Modu: Önce t+1'in gama ve kanal kazancını t'ye çıpala, ardından LAB L* kanalını dengele
-    t0_f = np.clip(img_t.astype(np.float32) / 255.0, 0.0, 1.0)
-    t1_f = np.clip(img_t1.astype(np.float32) / 255.0, 0.0, 1.0)
-
+    is_hd = max(img_t.shape[:2]) >= 768
     bg_common = (mask_t == 0) & (mask_t1 == 0)
     fg_t, fg_t1 = mask_t > 0, mask_t1 > 0
+
+    if is_hd and img_t.dtype == np.uint8 and img_t1.dtype == np.uint8:
+        # HD (>= 768 px) karelerde gama + kanal afin eşitlemesini 4x alt-örneklemde hesaplayıp 256x3 LUT ile uygula
+        t0_sub = img_t[::4, ::4].astype(np.float32) * (1.0 / 255.0)
+        t1_sub_raw = img_t1[::4, ::4].astype(np.float32) * (1.0 / 255.0)
+        bg_sub = bg_common[::4, ::4]
+        fg0_sub, fg1_sub = fg_t[::4, ::4], fg_t1[::4, ::4]
+        anc0 = t0_sub[bg_sub] if np.count_nonzero(bg_sub) > 50 else t0_sub.reshape(-1, 3)
+        anc1 = t1_sub_raw[bg_sub] if np.count_nonzero(bg_sub) > 50 else t1_sub_raw.reshape(-1, 3)
+        med0 = float(np.clip(np.median(anc0), 0.02, 0.98))
+        med1 = float(np.clip(np.median(anc1), 0.02, 0.98))
+        gamma_est = float(np.clip(np.log(med0) / np.log(med1), 0.35, 2.85))
+        base_lut = np.power(np.clip(np.arange(256, dtype=np.float32) / 255.0, 1e-4, 1.0), gamma_est)
+        t1_sub_g = base_lut[img_t1[::4, ::4]]
+
+        ref0_mat = t0_sub[bg_sub] if np.count_nonzero(bg_sub) > 50 else t0_sub.reshape(-1, 3)
+        ref1_mat = t1_sub_g[bg_sub] if np.count_nonzero(bg_sub) > 50 else t1_sub_g.reshape(-1, 3)
+        m0_v = np.mean(ref0_mat, axis=0)
+        s0_v = np.std(ref0_mat, axis=0)
+        m1_v = np.mean(ref1_mat, axis=0)
+        s1_v = np.std(ref1_mat, axis=0)
+        scales = np.where(s1_v > 1e-3, np.clip(s0_v / (s1_v + eps), 0.5, 2.0), 1.0).astype(np.float32)
+        t1_sub_aff = np.clip((t1_sub_g - m1_v.astype(np.float32)) * scales + m0_v.astype(np.float32), 0.0, 1.0)
+        if np.count_nonzero(fg0_sub) > 16 and np.count_nonzero(fg1_sub) > 16:
+            lm0 = np.mean(t0_sub[fg0_sub], axis=0)
+            lm1 = np.mean(t1_sub_aff[fg1_sub], axis=0)
+            ratios = np.where(lm1 > 1e-3, np.clip(lm0 / (lm1 + eps), 0.75, 1.35), 1.0).astype(np.float32)
+        else:
+            ratios = np.ones(3, dtype=np.float32)
+
+        lut_f = np.clip(((base_lut[:, None] - m1_v[None, :]) * scales[None, :] + m0_v[None, :]) * ratios[None, :], 0.0, 1.0)
+        lut_u8 = np.clip(np.round(lut_f * 255.0), 0, 255).astype(np.uint8)
+        t1_matched_u8 = np.empty_like(img_t1)
+        for ch in range(3):
+            t1_matched_u8[..., ch] = lut_u8[img_t1[..., ch], ch]
+
+        norm_t = _apply_gentle_lab_retinex_u8(img_t, clahe_clip_limit=clahe_clip_limit)
+        norm_t1 = _apply_gentle_lab_retinex_u8(t1_matched_u8, clahe_clip_limit=clahe_clip_limit)
+        if np.count_nonzero(fg0_sub) > 16 and np.count_nonzero(fg1_sub) > 16:
+            mean_l0 = float(np.mean(norm_t[::4, ::4][fg0_sub]))
+            mean_l1 = float(np.mean(norm_t1[::4, ::4][fg1_sub]))
+            if mean_l1 > 1e-4:
+                gain_l = np.float32(mean_l0 / mean_l1)
+                np.multiply(norm_t1, gain_l, out=norm_t1)
+                np.clip(norm_t1, 0.0, 1.0, out=norm_t1)
+        return norm_t.astype(np.float32), norm_t1.astype(np.float32)
+
+    t0_f = np.clip(img_t.astype(np.float32) / 255.0, 0.0, 1.0)
+    t1_f = np.clip(img_t1.astype(np.float32) / 255.0, 0.0, 1.0)
 
     # Gama düzeltme tahmini: Arka plan yeterliyse arka plandan, değilse tüm kareden medyan gama eşitle
     anchor_t = t0_f[bg_common] if np.count_nonzero(bg_common) > 200 else t0_f.reshape(-1, 3)
     anchor_t1 = t1_f[bg_common] if np.count_nonzero(bg_common) > 200 else t1_f.reshape(-1, 3)
-    if max(img_t.shape[:2]) >= 768 and len(anchor_t) > 16384:
-        anchor_t = anchor_t[::8]
-        anchor_t1 = anchor_t1[::8]
 
     med0 = float(np.clip(np.median(anchor_t), 0.02, 0.98))
     med1 = float(np.clip(np.median(anchor_t1), 0.02, 0.98))
@@ -240,41 +298,21 @@ def normalize_illumination_pair(
         t1_gamma = np.power(np.clip(t1_f, 1e-4, 1.0), gamma_est)
 
     # Kanal bazlı afin ışık eşitleme (kazanç + ofset)
-    is_hd = max(img_t.shape[:2]) >= 768
-    if is_hd:
-        # HD (>= 768 px) karelerde kanal istatistiklerini 4x alt-örneklemli ızgaradan vektörel çıkar
-        t0_sub, t1_sub = t0_f[::4, ::4], t1_gamma[::4, ::4]
-        bg_sub = bg_common[::4, ::4]
-        fg0_sub, fg1_sub = fg_t[::4, ::4], fg_t1[::4, ::4]
-        ref0_mat = t0_sub[bg_sub] if np.count_nonzero(bg_sub) > 50 else t0_sub.reshape(-1, 3)
-        ref1_mat = t1_sub[bg_sub] if np.count_nonzero(bg_sub) > 50 else t1_sub.reshape(-1, 3)
-        m0_v = np.mean(ref0_mat, axis=0)
-        s0_v = np.std(ref0_mat, axis=0)
-        m1_v = np.mean(ref1_mat, axis=0)
-        s1_v = np.std(ref1_mat, axis=0)
-        scales = np.where(s1_v > 1e-3, np.clip(s0_v / (s1_v + eps), 0.5, 2.0), 1.0).astype(np.float32)
-        t1_gamma = np.clip((t1_gamma - m1_v.astype(np.float32)) * scales + m0_v.astype(np.float32), 0.0, 1.0)
-        if np.count_nonzero(fg0_sub) > 16 and np.count_nonzero(fg1_sub) > 16:
-            lm0 = np.mean(t0_sub[fg0_sub], axis=0)
-            lm1 = np.mean(t1_gamma[::4, ::4][fg1_sub], axis=0)
-            ratios = np.where(lm1 > 1e-3, np.clip(lm0 / (lm1 + eps), 0.75, 1.35), 1.0).astype(np.float32)
-            t1_gamma = np.clip(t1_gamma * ratios, 0.0, 1.0)
-    else:
-        for ch in range(3):
-            ref0 = t0_f[..., ch][bg_common] if np.count_nonzero(bg_common) > 200 else t0_f[..., ch].ravel()
-            ref1 = t1_gamma[..., ch][bg_common] if np.count_nonzero(bg_common) > 200 else t1_gamma[..., ch].ravel()
-            m0, s0 = float(np.mean(ref0)), float(np.std(ref0))
-            m1, s1 = float(np.mean(ref1)), float(np.std(ref1))
-            scale = float(np.clip(s0 / (s1 + eps), 0.5, 2.0)) if s1 > 1e-3 else 1.0
-            t1_gamma[..., ch] = np.clip((t1_gamma[..., ch] - m1) * scale + m0, 0.0, 1.0)
+    for ch in range(3):
+        ref0 = t0_f[..., ch][bg_common] if np.count_nonzero(bg_common) > 200 else t0_f[..., ch].ravel()
+        ref1 = t1_gamma[..., ch][bg_common] if np.count_nonzero(bg_common) > 200 else t1_gamma[..., ch].ravel()
+        m0, s0 = float(np.mean(ref0)), float(np.std(ref0))
+        m1, s1 = float(np.mean(ref1)), float(np.std(ref1))
+        scale = float(np.clip(s0 / (s1 + eps), 0.5, 2.0)) if s1 > 1e-3 else 1.0
+        t1_gamma[..., ch] = np.clip((t1_gamma[..., ch] - m1) * scale + m0, 0.0, 1.0)
 
-            # Yaprak içi artık parlaklık sapmasını ince-ayarla (küresel pozlama farklarına karşı)
-            if np.count_nonzero(fg_t) > 50 and np.count_nonzero(fg_t1) > 50:
-                leaf_m0 = float(np.mean(t0_f[..., ch][fg_t]))
-                leaf_m1 = float(np.mean(t1_gamma[..., ch][fg_t1]))
-                if leaf_m1 > 1e-3:
-                    ratio = float(np.clip(leaf_m0 / leaf_m1, 0.75, 1.35))
-                    t1_gamma[..., ch] = np.clip(t1_gamma[..., ch] * ratio, 0.0, 1.0)
+        # Yaprak içi artık parlaklık sapmasını ince-ayarla (küresel pozlama farklarına karşı)
+        if np.count_nonzero(fg_t) > 50 and np.count_nonzero(fg_t1) > 50:
+            leaf_m0 = float(np.mean(t0_f[..., ch][fg_t]))
+            leaf_m1 = float(np.mean(t1_gamma[..., ch][fg_t1]))
+            if leaf_m1 > 1e-3:
+                ratio = float(np.clip(leaf_m0 / leaf_m1, 0.75, 1.35))
+                t1_gamma[..., ch] = np.clip(t1_gamma[..., ch] * ratio, 0.0, 1.0)
 
     # Sınır-korumalı LAB Retinex/CLAHE doku dengelemesi
     norm_t = _apply_gentle_lab_retinex(t0_f, clahe_clip_limit=clahe_clip_limit)
@@ -302,11 +340,30 @@ def _gaussian_illumination_envelope(lum_f: np.ndarray, sigma: float) -> np.ndarr
     return cv2.GaussianBlur(lum_f, (0, 0), sigmaX=sigma)
 
 
-def _apply_gentle_lab_retinex(rgb_01: np.ndarray, clahe_clip_limit: float = 1.8) -> np.ndarray:
-    """LAB uzayında yumuşak çok-ölçekli Retinex + CLAHE dengelenmesi."""
-    u8 = np.clip(rgb_01 * 255.0, 0, 255).astype(np.uint8)
+def _apply_gentle_lab_retinex_u8(u8: np.ndarray, clahe_clip_limit: float = 1.8) -> np.ndarray:
+    """HD (>= 768 px) LAB uzayında LUT + 0.25x log-zarf hızlandırmalı Retinex + CLAHE dengelenmesi."""
+    h, w = u8.shape[:2]
     lab = cv2.cvtColor(u8, cv2.COLOR_RGB2LAB)
-    lum_f = lab[..., 0].astype(np.float32) + 1.0
+    lum_u8 = lab[..., 0]
+    if max(h, w) >= 768:
+        log_lum = _LOG_LUT_256[lum_u8]
+        sw, sh = max(16, w // 4), max(16, h // 4)
+        small = cv2.resize(lum_u8.astype(np.float32) + 1.0, (sw, sh), interpolation=cv2.INTER_AREA)
+        illum_s = 0.5 * (
+            cv2.GaussianBlur(small, (0, 0), sigmaX=15.0 * 0.25)
+            + cv2.GaussianBlur(small, (0, 0), sigmaX=45.0 * 0.25)
+        )
+        log_illum = cv2.resize(np.log(illum_s + 1.0), (w, h), interpolation=cv2.INTER_LINEAR)
+        refl = log_lum - log_illum
+        mu_r = float(np.mean(refl[::4, ::4]))
+        sd_r = float(np.std(refl[::4, ::4])) + 1e-5
+        stabilized = np.clip(128.0 + (32.0 / sd_r) * (refl - mu_r), 0.0, 255.0).astype(np.uint8)
+        clahe = cv2.createCLAHE(clipLimit=clahe_clip_limit, tileGridSize=(8, 8))
+        l_ret = clahe.apply(stabilized)
+        lab[..., 0] = cv2.addWeighted(lum_u8, 0.70, l_ret, 0.30, 0.0)
+        return cv2.cvtColor(lab, cv2.COLOR_LAB2RGB).astype(np.float32) * np.float32(1.0 / 255.0)
+
+    lum_f = lum_u8.astype(np.float32) + 1.0
     illum = 0.5 * (
         _gaussian_illumination_envelope(lum_f, sigma=15.0)
         + _gaussian_illumination_envelope(lum_f, sigma=45.0)
@@ -320,6 +377,12 @@ def _apply_gentle_lab_retinex(rgb_01: np.ndarray, clahe_clip_limit: float = 1.8)
         0.70 * lab[..., 0].astype(np.float32) + 0.30 * l_ret.astype(np.float32), 0, 255
     ).astype(np.uint8)
     return cv2.cvtColor(lab, cv2.COLOR_LAB2RGB).astype(np.float32) / 255.0
+
+
+def _apply_gentle_lab_retinex(rgb_01: np.ndarray, clahe_clip_limit: float = 1.8) -> np.ndarray:
+    """LAB uzayında yumuşak çok-ölçekli Retinex + CLAHE dengelenmesi."""
+    u8 = np.clip(rgb_01 * 255.0, 0, 255).astype(np.uint8)
+    return _apply_gentle_lab_retinex_u8(u8, clahe_clip_limit=clahe_clip_limit)
 
 
 def clean_depth_map(
@@ -376,13 +439,25 @@ def neutralize_background_for_flow(
     if not np.any(m_u8):
         return norm_img.astype(np.float32)
 
-    fg_pixels = norm_img[m_u8 > 0]
-    mean_fg = np.mean(fg_pixels, axis=0).astype(np.float32)
+    h, w = m_u8.shape[:2]
+    if max(h, w) >= 768:
+        m_sub4 = m_u8[::4, ::4] > 0
+        fg_pixels = norm_img[::4, ::4][m_sub4] if np.any(m_sub4) else norm_img[m_u8 > 0]
+        mean_fg = np.mean(fg_pixels, axis=0).astype(np.float32)
+        m_half = cv2.resize(m_u8, (w // 2, h // 2), interpolation=cv2.INTER_NEAREST)
+        k_half = max(3, int(round(feather_px * 0.5)) | 1)
+        kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k_half, k_half))
+        dil_half = cv2.dilate(m_half, kernel, iterations=1).astype(np.float32)
+        soft_half = cv2.GaussianBlur(dil_half, (k_half, k_half), sigmaX=max(0.8, feather_px * 0.15))
+        soft_alpha = cv2.resize(soft_half, (w, h), interpolation=cv2.INTER_LINEAR)
+    else:
+        fg_pixels = norm_img[m_u8 > 0]
+        mean_fg = np.mean(fg_pixels, axis=0).astype(np.float32)
 
-    k_size = max(3, int(feather_px) | 1)
-    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k_size, k_size))
-    dilated = cv2.dilate(m_u8, kernel, iterations=1).astype(np.float32)
-    soft_alpha = cv2.GaussianBlur(dilated, (k_size, k_size), sigmaX=max(1.0, feather_px * 0.25))
+        k_size = max(3, int(feather_px) | 1)
+        kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k_size, k_size))
+        dilated = cv2.dilate(m_u8, kernel, iterations=1).astype(np.float32)
+        soft_alpha = cv2.GaussianBlur(dilated, (k_size, k_size), sigmaX=max(1.0, feather_px * 0.25))
     if norm_img.ndim == 3:
         soft_alpha = soft_alpha[..., None]
     isolated = soft_alpha * norm_img.astype(np.float32) + (1.0 - soft_alpha) * mean_fg
@@ -419,45 +494,89 @@ class M01Preprocessor:
                 details={"dt_hours": dt, "max_allowed_hours": max_dt},
             )
 
-        mean_b0 = float(np.mean(pair.img_t))
-        mean_b1 = float(np.mean(pair.img_t1))
+        is_hd_pair = max(pair.img_t.shape[:2]) >= 768
+        s_t = pair.img_t[::2, ::2] if is_hd_pair else pair.img_t
+        s_t1 = pair.img_t1[::2, ::2] if is_hd_pair else pair.img_t1
+        mean_b0 = float(np.mean(s_t))
+        mean_b1 = float(np.mean(s_t1))
         if mean_b0 < self.config.min_brightness or mean_b1 < self.config.min_brightness:
             raise InvalidFrameError(
                 f"Gece veya karanlık kare tespit edildi (parlaklık: {mean_b0:.2f}, {mean_b1:.2f} < {self.config.min_brightness})",
                 details={"mean_brightness_t": mean_b0, "mean_brightness_t1": mean_b1},
             )
 
+        sat_ratio_t = float(np.mean(s_t >= 252))
+        sat_ratio_t1 = float(np.mean(s_t1 >= 252))
+        if (
+            mean_b0 >= self.config.max_brightness
+            or mean_b1 >= self.config.max_brightness
+            or sat_ratio_t >= self.config.max_saturation_ratio
+            or sat_ratio_t1 >= self.config.max_saturation_ratio
+        ):
+            raise InvalidFrameError(
+                f"Aşırı pozlanmış (overexposed) kare tespit edildi (parlaklık: {mean_b0:.2f}, {mean_b1:.2f}; "
+                f"doygunluk: %{sat_ratio_t * 100:.1f}, %{sat_ratio_t1 * 100:.1f})",
+                details={
+                    "mean_brightness_t": mean_b0,
+                    "mean_brightness_t1": mean_b1,
+                    "sat_ratio_t": sat_ratio_t,
+                    "sat_ratio_t1": sat_ratio_t1,
+                },
+            )
+
         img_t_clean = _inpaint_specular_highlights(pair.img_t.astype(np.uint8), self.config.specular_threshold)
         img_t1_clean = _inpaint_specular_highlights(pair.img_t1.astype(np.uint8), self.config.specular_threshold)
 
         # İlk maske (R05 arka plan hizalamasında bitkiyi hariç tutmak için)
-        mask_t = (
-            (pair.gt_mask_t > 0).astype(np.uint8)
-            if (pair.modality == "NIR" and pair.gt_mask_t is not None)
-            else segment_plant_roi(img_t_clean, modality=pair.modality, config=self.config)
-        )
-        raw_mask_t1 = (
-            (pair.gt_mask_t1 > 0).astype(np.uint8)
-            if (pair.modality == "NIR" and pair.gt_mask_t1 is not None)
-            else segment_plant_roi(img_t1_clean, modality=pair.modality, config=self.config)
-        )
-
-        # R05 B-Planı: Sabit saksı/arka plan referanslı alt-piksel hizalama
+        use_ngb = self.config.camera_mode.upper() == "NGB" and pair.modality != "NIR" and img_t_clean.ndim == 3
         warp_mat = np.eye(2, 3, dtype=np.float32)
         cc_score = 1.0
-        if self.config.enable_alignment:
-            img_t1_clean, warp_mat, cc_score = align_background_subpixel(
-                ref_img=img_t_clean,
-                moving_img=img_t1_clean,
-                plant_mask_moving=raw_mask_t1,
+        if use_ngb:
+            from m01.drought_pipeline import align_sideview_top_shelf_subpixel, segment_ngb_maize_roi
+
+            mask_t, _ = segment_ngb_maize_roi(img_t_clean, color_order="RGB")
+            raw_mask_t1, _ = segment_ngb_maize_roi(img_t1_clean, color_order="RGB")
+            if self.config.enable_alignment:
+                img_t1_clean, (dx_s, dy_s), resp_s = align_sideview_top_shelf_subpixel(img_t_clean, img_t1_clean)
+                warp_mat = np.array([[1.0, 0.0, -float(dx_s)], [0.0, 1.0, -float(dy_s)]], dtype=np.float32)
+                cc_score = float(resp_s)
+                mask_t1, _ = segment_ngb_maize_roi(img_t1_clean, color_order="RGB")
+            else:
+                mask_t1 = raw_mask_t1
+        else:
+            mask_t = (
+                (pair.gt_mask_t > 0).astype(np.uint8)
+                if (pair.modality == "NIR" and pair.gt_mask_t is not None)
+                else segment_plant_roi(img_t_clean, modality=pair.modality, config=self.config)
             )
-            mask_t1 = (
+            raw_mask_t1 = (
                 (pair.gt_mask_t1 > 0).astype(np.uint8)
                 if (pair.modality == "NIR" and pair.gt_mask_t1 is not None)
                 else segment_plant_roi(img_t1_clean, modality=pair.modality, config=self.config)
             )
-        else:
-            mask_t1 = raw_mask_t1
+
+            # R05 B-Planı: Sabit saksı/arka plan referanslı alt-piksel hizalama
+            if self.config.enable_alignment:
+                img_t1_clean, warp_mat, cc_score = align_background_subpixel(
+                    ref_img=img_t_clean,
+                    moving_img=img_t1_clean,
+                    plant_mask_moving=raw_mask_t1,
+                )
+                mask_t1 = (
+                    (pair.gt_mask_t1 > 0).astype(np.uint8)
+                    if (pair.modality == "NIR" and pair.gt_mask_t1 is not None)
+                    else segment_plant_roi(img_t1_clean, modality=pair.modality, config=self.config)
+                )
+            else:
+                mask_t1 = raw_mask_t1
+
+        src_lap_t = img_t_clean[::2, ::2] if is_hd_pair else img_t_clean
+        src_lap_t1 = img_t1_clean[::2, ::2] if is_hd_pair else img_t1_clean
+        gray_t_f = cv2.cvtColor(src_lap_t, cv2.COLOR_RGB2GRAY) if src_lap_t.ndim == 3 else src_lap_t
+        gray_t1_f = cv2.cvtColor(src_lap_t1, cv2.COLOR_RGB2GRAY) if src_lap_t1.ndim == 3 else src_lap_t1
+        lap_var_t = float(cv2.Laplacian(gray_t_f, cv2.CV_32F).var())
+        lap_var_t1 = float(cv2.Laplacian(gray_t1_f, cv2.CV_32F).var())
+        blur_warning = 1.0 if min(lap_var_t, lap_var_t1) < self.config.blur_warning_laplacian_var else 0.0
 
         h, w = mask_t.shape[:2]
         area_ratio_t = float(np.count_nonzero(mask_t)) / float(h * w)
@@ -554,5 +673,8 @@ class M01Preprocessor:
                 "valid_depth_ratio_t": valid_depth_ratio_t,
                 "depth_anchor_scale": depth_scale,
                 "depth_anchor_offset": depth_offset,
+                "focus_laplacian_var_t": lap_var_t,
+                "focus_laplacian_var_t1": lap_var_t1,
+                "blur_warning": blur_warning,
             },
         )

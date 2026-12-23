@@ -41,7 +41,8 @@ Geliştirme/
 │       ├── week6_method_b_r03.py
 │       ├── week7_r06_and_maize_validation.py
 │       ├── week8_ablation_and_error_analysis.py
-│       └── week8_pc_gui_session.py
+│       ├── week8_pc_gui_session.py
+│       └── week9_pc_gui_and_acceptance.py
 ├── scripts/
 │   ├── prepare_datasets.py         # 4 benchmark grubu + Zenodo 10991581 mısır indirme, şema dönüştürme ve doğrulama
 │   ├── generate_synthetic_benchmark.py      # T-VER-01 sentetik test çifti üreteci (--real-dir ve 500 çift destekli)
@@ -53,7 +54,9 @@ Geliştirme/
 │   ├── evaluate_week6_raft_r03_and_drought.py # Hafta 6: Yöntem A vs B/R03 adil karşılaştırma ve F04 erken stres doğrulaması
 │   ├── evaluate_week7_r06_and_real_maize.py   # Hafta 7: R06 yoğun örtüşme/doygunluk, gerçek bileşen merdiveni ve gerçek mısır
 │   ├── evaluate_week8_ablation_and_errors.py  # Hafta 8: Tablo 6.2 EXP-0/ABL-1..4, 4-grup çapraz genelleme ve Tip-1..4 hata analizi
-│   └── launch_week8_pc_gui.py                 # Hafta 8: F05 etkileşimli Tkinter Masaüstü PC GUI & --headless-smoke testi
+│   ├── launch_week8_pc_gui.py                 # Hafta 8: F05 etkileşimli Tkinter Masaüstü PC GUI & --headless-smoke testi
+│   ├── evaluate_week9_acceptance_and_stress.py # Hafta 9: Eşzamanlı F01–F05 / Q01–Q02 kabul kapısı, 8-senaryolu stres bataryası ve Tk render ölçümü
+│   └── launch_week9_pc_gui.py                 # Hafta 9: Giydirilmiş PC GUI v2 (4-grup/6 hazır seri, 3-motor sekmesi, çift-eksenli stres)
 ├── tests/
 │   ├── test_m01_pipeline.py        # M01 birim, şema dönüştürücü, ADR-01/02/03 ve Q02 dayanıklılık testleri
 │   ├── test_m02_flow.py            # [Ahmet Eren Aktaş] M02 akış ve güven haritası testleri
@@ -67,7 +70,8 @@ Geliştirme/
 │   ├── test_week5_mvp_pipeline.py  # Hafta 5: Uçtan uca MVP, Poligonal Green (>= %95) ve F05 determinizm testleri
 │   ├── test_week6_r03_and_drought.py # Hafta 6: OPPD 1:1 tuval, R03 DIS/B3 örtüşme ve F04 (>=24sa) kuraklık testleri
 │   ├── test_week7_r06_and_maize.py # Hafta 7: NGB mısır, R05 üst-raf hizalama, R06 örtüşme ve m03.stres çapraz testleri
-│   └── test_week8_ablation_and_gui.py # Hafta 8: Tablo 6.2 ablasyon, ChronoRoot NIR, Tip-1..4 ve F05 PC GUI testleri
+│   ├── test_week8_ablation_and_gui.py # Hafta 8: Tablo 6.2 ablasyon, ChronoRoot NIR, Tip-1..4 ve F05 PC GUI testleri
+│   └── test_week9_gui_and_acceptance.py # Hafta 9: PC GUI v2, uçtan uca Tk çizim, 8-senaryolu stres, M01 yalıtım & F01–Q02 kabul
 ├── data/
 │   └── splits/                     # Benchmark grupları için sızıntısız Plant-ID manifestoları (JSON)
 └── docs/
@@ -77,6 +81,7 @@ Geliştirme/
     ├── Hafta6_Alternatif_Akis_R03_ve_Kuraklik_Stres_Hatti.md
     ├── Hafta7_R06_Kanopi_Doygunlugu_ve_Gercek_Misir_Dogrulamasi.md
     ├── Hafta8_Ablasyon_Hata_Analizi_ve_Masaustu_Arayuz_Raporu.md
+    ├── Hafta9_Etkilesimli_GUI_Kabul_ve_Stres_Testi_Raporu.md
     ├── Trello_Hafta1_Kartlari_AhmedTahaOzpinar.md
     ├── Trello_Hafta2_Kartlari_AhmedTahaOzpinar.md
     ├── Trello_Hafta3_Kartlari_AhmedTahaOzpinar.md
@@ -84,7 +89,8 @@ Geliştirme/
     ├── Trello_Hafta5_Kartlari_AhmedTahaOzpinar.md
     ├── Trello_Hafta6_Kartlari_AhmedTahaOzpinar.md
     ├── Trello_Hafta7_Kartlari_AhmedTahaOzpinar.md
-    └── Trello_Hafta8_Kartlari_AhmedTahaOzpinar.md
+    ├── Trello_Hafta8_Kartlari_AhmedTahaOzpinar.md
+    └── Trello_Hafta9_Kartlari_AhmedTahaOzpinar.md
 ```
 
 ---
@@ -193,6 +199,17 @@ python -m venv .venv
 # Etkileşimli Tkinter Masaüstü PC GUI uygulamasını başlatma (veya --headless-smoke ile CLI/CI duman testi):
 .\.venv\Scripts\python.exe scripts/launch_week8_pc_gui.py
 .\.venv\Scripts\python.exe scripts/launch_week8_pc_gui.py --headless-smoke
+```
+
+### 12. Hafta 9: Giydirilmiş Masaüstü PC GUI v2, Uçtan Uca `Tkinter` Çizim Ölçümü, 8-Senaryolu Stres Bataryası ve Eşzamanlı `F01–Q02` Kabul Doğrulaması
+```powershell
+# Eşzamanlı F01–F05 & Q01–Q02 kabul kapısı, 3-motor & 4-grup SHA-256 eşliği, uçtan uca Tk çizim ölçümü (PIL & PPM P6),
+# 8-senaryolu beklenmedik girdi stres bataryası ve Ekip M01–M04 sözleşme duman testi:
+.\.venv\Scripts\python.exe scripts/evaluate_week9_acceptance_and_stress.py
+
+# Giydirilmiş PC GUI v2 uygulamasını başlatma (4 benchmark grubu / 6 hazır seri, 3-motor sekmesi, çift-eksenli Φ_stres grafiği):
+.\.venv\Scripts\python.exe scripts/launch_week9_pc_gui.py
+.\.venv\Scripts\python.exe scripts/launch_week9_pc_gui.py --headless-smoke
 ```
 
 ---
