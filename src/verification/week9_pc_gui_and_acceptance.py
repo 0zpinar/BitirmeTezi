@@ -18,6 +18,8 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, replace
 import json
 from pathlib import Path
+import queue
+import threading
 import time
 from typing import Any, Literal, Sequence
 
@@ -321,181 +323,266 @@ def launch_dressed_tkinter_pc_gui_v2(
     default_plant_dir: Path | None = None,
     default_control_dir: Path | None = None,
 ) -> int:
-    """Hafta 9: Giydirilmiş Etkileşimli Masaüstü PC GUI v2 (4 Benchmark Grubu, 3 Motor Kıyas, Stres Grafiği, F05)."""
+    """Minimalist 4B Bitki Büyüme & Erken Stres Masaüstü Arayüzü (Gerçek Görüntü + 3 Motor + F05)."""
     import tkinter as tk
     from tkinter import filedialog, messagebox, ttk
 
+    bg_app = "#F8FAFC"
+    bg_card = "#FFFFFF"
+    bg_subtle = "#F1F5F9"
+    fg_dark = "#0F172A"
+    fg_muted = "#64748B"
+    accent = "#1B6B4A"
+    accent_hover = "#145339"
+    border_col = "#E2E8F0"
+
     root = tk.Tk()
-    root.title("4B Bitki Büyüme Dinamiği ve Erken Stres Analiz Uygulaması — PC GUI v2 (M04 / F05)")
-    root.geometry("1120x800")
-    root.minsize(980, 700)
+    root.title("4B Bitki Büyüme ve Erken Stres Analizi")
+    root.geometry("980x760")
+    root.minsize(840, 660)
+    root.configure(bg=bg_app)
 
     style = ttk.Style(root)
     if "clam" in style.theme_names():
         style.theme_use("clam")
-    style.configure("KPI.TFrame", relief="groove", padding=6)
-    style.configure("KPITitle.TLabel", font=("Segoe UI", 8), foreground="#555555")
-    style.configure("KPIVal.TLabel", font=("Segoe UI", 10, "bold"), foreground="#1b3a57")
+
+    style.configure("App.TFrame", background=bg_app)
+    style.configure("Card.TFrame", background=bg_card)
+    style.configure("App.TLabel", background=bg_app, foreground=fg_dark, font=("Segoe UI", 9))
+    style.configure("Card.TLabel", background=bg_card, foreground=fg_dark, font=("Segoe UI", 9))
+    style.configure("Muted.TLabel", background=bg_card, foreground=fg_muted, font=("Segoe UI", 8))
+    style.configure("Footer.TLabel", background=bg_app, foreground=fg_muted, font=("Segoe UI", 8))
+    style.configure("KPITitle.TLabel", background=bg_card, foreground=fg_muted, font=("Segoe UI", 8))
+    style.configure("KPIVal.TLabel", background=bg_card, foreground=fg_dark, font=("Segoe UI", 11, "bold"))
+    style.configure("KPIOk.TLabel", background=bg_card, foreground="#15803D", font=("Segoe UI", 11, "bold"))
+    style.configure("KPIAlarm.TLabel", background=bg_card, foreground="#DC2626", font=("Segoe UI", 11, "bold"))
+
+    style.configure(
+        "Primary.TButton",
+        background=accent,
+        foreground="#FFFFFF",
+        font=("Segoe UI", 9, "bold"),
+        borderwidth=0,
+        padding=(14, 6),
+    )
+    style.map("Primary.TButton", background=[("active", accent_hover), ("disabled", "#94A3B8")])
+
+    style.configure(
+        "Quiet.TButton",
+        background=bg_subtle,
+        foreground="#334155",
+        font=("Segoe UI", 9),
+        borderwidth=0,
+        padding=(10, 6),
+    )
+    style.map("Quiet.TButton", background=[("active", "#E2E8F0"), ("disabled", "#F8FAFC")])
+
+    style.configure("Clean.TNotebook", background=bg_app, borderwidth=0)
+    style.configure("Clean.TNotebook.Tab", background=bg_subtle, foreground=fg_muted, font=("Segoe UI", 9), padding=(14, 6), borderwidth=0)
+    style.map("Clean.TNotebook.Tab", background=[("selected", bg_card)], foreground=[("selected", fg_dark)])
+    style.configure("Clean.Horizontal.TScale", background=bg_card, troughcolor="#E2E8F0")
+    style.configure("Clean.Horizontal.TProgressbar", troughcolor=bg_app, background=accent, thickness=4, borderwidth=0)
+    style.configure("Treeview", background=bg_card, fieldbackground=bg_card, foreground=fg_dark, rowheight=26, font=("Segoe UI", 9), borderwidth=0)
+    style.configure("Treeview.Heading", background=bg_subtle, foreground=fg_dark, font=("Segoe UI", 9, "bold"), relief="flat")
 
     project_root = Path(__file__).resolve().parents[2]
     session = DesktopAnalysisSession(error_log_dir=project_root / "outputs" / "week9_gui_acceptance")
 
     presets: dict[str, tuple[Path, Path | None]] = {
-        "1. KOMATSUNA 4B RGB-D (test: komatsuna_p01)": (
-            project_root / "data" / "processed" / "komatsuna" / "komatsuna_p01",
-            None,
-        ),
-        "2. KOMATSUNA 4B Kuraklık Çifti (test: p01 Drought vs Control)": (
+        "KOMATSUNA · Kuraklık vs Kontrol (4B)": (
             project_root / "data" / "processed" / "controlled_drought_week6" / "komatsuna_p01_drought",
             project_root / "data" / "processed" / "controlled_drought_week6" / "komatsuna_p01_control",
         ),
-        "3. Aberystwyth RGB Gece Boşluklu (test: pot_11)": (
+        "KOMATSUNA · 4B Büyüme (RGB-D)": (
+            project_root / "data" / "processed" / "komatsuna" / "komatsuna_p01",
+            None,
+        ),
+        "Aberystwyth · Rozet Yaprak (RGB)": (
             project_root / "data" / "processed" / "aberystwyth" / "psi_tray01_pot_11",
             None,
         ),
-        "4. Gerçek Mısır NGB Yan-Görünüm (test: p02 Drought vs p03 Control)": (
+        "NC State Mısır · Kuraklık (NGB)": (
             project_root / "data" / "processed" / "maize_sideview_real" / "maize_t01_p02_drought",
             project_root / "data" / "processed" / "maize_sideview_real" / "maize_t01_p03_control",
         ),
-        "5. OPPD Kuraklık Serisi (test: G2 c65f17ed)": (
+        "OPPD · Sera Kuraklık (RGB)": (
             project_root / "data" / "processed" / "oppd_unl" / "oppd_g2_1COMF__c65f17ed-eade",
             None,
         ),
-        "6. ChronoRoot 2.0 NIR Agar Plakası (test: rpi15 cam2)": (
+        "ChronoRoot 2.0 · Agar Fide (NIR)": (
             project_root / "data" / "processed" / "chronoroot_cvppp" / "rpi15_2026-08-06_10-45-00_cam2",
+            None,
+        ),
+        "Harici · NPEC Kinoa 2-Fazlı (Pasto: Büyüme → Kuruma)": (
+            project_root / "data" / "processed" / "external_npec_quinoa" / "quinoa_p13_pasto_drought",
+            project_root / "data" / "processed" / "external_npec_quinoa" / "quinoa_p09_pasto_control",
+        ),
+        "Harici · NPEC Kinoa 2-Fazlı (Bastille: Büyüme → Kuruma)": (
+            project_root / "data" / "processed" / "external_npec_quinoa" / "quinoa_p51_bastille_drought",
+            project_root / "data" / "processed" / "external_npec_quinoa" / "quinoa_p38_bastille_control",
+        ),
+        "Harici · NPEC Kinoa Sağlıklı Kontrol (Hiç Kurumayan)": (
+            project_root / "data" / "processed" / "external_npec_quinoa" / "quinoa_p38_bastille_control",
+            None,
+        ),
+        "Harici · Fittonia Sulama Sonrası Canlanma (3.5 sa)": (
+            project_root / "data" / "processed" / "external_wikimedia_fittonia" / "fittonia_albivenis_recovery",
             None,
         ),
     }
 
-    init_dir = str(
-        default_plant_dir
-        or next((p[0] for p in presets.values() if (p[0] / "timestamps.csv").exists()), project_root / "data")
-    )
-    init_ctrl = str(default_control_dir) if default_control_dir is not None else ""
+    engine_labels = {"TV-L1": "tvl1", "R03 DIS": "r03_dis", "Farnebäck": "farneback"}
+
+    matched_preset = None
+    if default_plant_dir is not None:
+        resolved_def = Path(default_plant_dir).resolve()
+        for k_name, (p_p, c_p) in presets.items():
+            if p_p.resolve() == resolved_def:
+                matched_preset = k_name
+                if default_control_dir is None:
+                    default_control_dir = c_p
+                break
+    if matched_preset is None:
+        matched_preset = next((k for k, (p_p, _) in presets.items() if (p_p / "timestamps.csv").exists()), next(iter(presets)))
+
+    if default_plant_dir is not None:
+        init_dir = str(default_plant_dir)
+        init_ctrl = str(default_control_dir) if default_control_dir is not None else ""
+    else:
+        p0, c0 = presets[matched_preset]
+        init_dir = str(p0)
+        init_ctrl = str(c0) if c0 is not None else ""
 
     dir_var = tk.StringVar(value=init_dir)
     ctrl_var = tk.StringVar(value=init_ctrl)
-    engine_var = tk.StringVar(value="tvl1")
-    status_var = tk.StringVar(value="Hazır. Bir hazır seri veya klasör seçip 'Analizi Çalıştır (seed=42)' butonuna basın.")
-    latency_var = tk.StringVar(value="Uçtan Uca Tk Çizim: - ms (F05 <= 200 ms)")
+    engine_label_var = tk.StringVar(value="TV-L1")
+    status_var = tk.StringVar(value="Hazırlanıyor...")
+    step_badge_var = tk.StringVar(value="Adım - / -")
     step_var = tk.IntVar(value=0)
     play_state: dict[str, Any] = {"playing": False, "after_id": None}
     tk_img_ref: dict[str, Any] = {"photo": None}
+    work_queue: queue.Queue[tuple[str, Any]] = queue.Queue()
+    worker_state: dict[str, Any] = {
+        "busy": False,
+        "t0": 0.0,
+        "label": "",
+        "poll_id": None,
+        "closing": False,
+    }
+    slider_guard: dict[str, bool] = {"updating": False}
 
     kpi_vars = {
-        "steps": tk.StringVar(value="-"),
         "div4d": tk.StringVar(value="-"),
-        "iso24": tk.StringVar(value="-"),
-        "green": tk.StringVar(value="-"),
         "stress": tk.StringVar(value="-"),
-        "render": tk.StringVar(value="- ms"),
+        "green": tk.StringVar(value="-"),
+        "step_lat": tk.StringVar(value="-"),
     }
 
-    # --- Üst Araç Çubuğu ---
-    top_frame = ttk.LabelFrame(root, text="Veri Dizisi, Referans Kontrol ve Akış Motoru Seçimi", padding=8)
-    top_frame.pack(fill=tk.X, padx=8, pady=(8, 4))
-    top_frame.columnconfigure(1, weight=1)
+    # --- 1. Minimalist Tek Satır Üst Araç Çubuğu ---
+    top_wrap = tk.Frame(root, bg=bg_card, highlightbackground=border_col, highlightthickness=1)
+    top_wrap.pack(fill=tk.X, padx=14, pady=(12, 8))
+    top_bar = ttk.Frame(top_wrap, style="Card.TFrame", padding=(12, 9))
+    top_bar.pack(fill=tk.X)
 
-    ttk.Label(top_frame, text="Hazır Seri:").grid(row=0, column=0, sticky=tk.W, padx=4, pady=2)
-    preset_cb = ttk.Combobox(top_frame, values=list(presets.keys()), state="readonly", width=52)
-    preset_cb.grid(row=0, column=1, sticky=tk.EW, padx=4, pady=2)
+    ttk.Label(top_bar, text="Seri", style="Muted.TLabel").pack(side=tk.LEFT, padx=(0, 6))
+    preset_cb = ttk.Combobox(top_bar, values=list(presets.keys()), state="readonly", width=34, font=("Segoe UI", 9))
+    preset_cb.set(matched_preset if default_plant_dir is None or matched_preset else Path(init_dir).name)
+    preset_cb.pack(side=tk.LEFT, padx=(0, 6))
 
-    def _on_preset(_evt: Any) -> None:
-        sel = preset_cb.get()
-        if sel in presets:
-            p_path, c_path = presets[sel]
-            dir_var.set(str(p_path))
-            ctrl_var.set(str(c_path) if c_path is not None else "")
+    def _pick_custom_folder() -> None:
+        chosen = filedialog.askdirectory(initialdir=dir_var.get() or str(project_root / "data"))
+        if not chosen:
+            return
+        dir_var.set(chosen)
+        ctrl_var.set("")
+        preset_cb.set(f"Özel · {Path(chosen).name}")
+        _run_analysis()
 
-    preset_cb.bind("<<ComboboxSelected>>", _on_preset)
+    btn_browse = ttk.Button(top_bar, text="Klasör...", style="Quiet.TButton", command=_pick_custom_folder)
+    btn_browse.pack(side=tk.LEFT, padx=(0, 12))
 
-    ttk.Label(top_frame, text="Akış Motoru:").grid(row=0, column=2, sticky=tk.W, padx=(10, 4))
-    ttk.Combobox(top_frame, textvariable=engine_var, values=["tvl1", "r03_dis", "farneback"], state="readonly", width=13).grid(
-        row=0, column=3, padx=4, pady=2
-    )
+    ttk.Label(top_bar, text="Yöntem", style="Muted.TLabel").pack(side=tk.LEFT, padx=(0, 6))
+    eng_cb = ttk.Combobox(top_bar, textvariable=engine_label_var, values=list(engine_labels.keys()), state="readonly", width=10, font=("Segoe UI", 9))
+    eng_cb.pack(side=tk.LEFT, padx=(0, 10))
 
-    ttk.Label(top_frame, text="Bitki Klasörü:").grid(row=1, column=0, sticky=tk.W, padx=4, pady=2)
-    ttk.Entry(top_frame, textvariable=dir_var).grid(row=1, column=1, columnspan=2, sticky=tk.EW, padx=4, pady=2)
-    ttk.Button(
-        top_frame,
-        text="Gözat...",
-        command=lambda: dir_var.set(filedialog.askdirectory(initialdir=dir_var.get()) or dir_var.get()),
-    ).grid(row=1, column=3, padx=4, pady=2)
+    # Sağ taraf aksiyonları (sağdan sola yerleşim)
+    btn_json = ttk.Button(top_bar, text="Rapor", style="Quiet.TButton", width=7)
+    btn_json.pack(side=tk.RIGHT, padx=(4, 0))
+    btn_png = ttk.Button(top_bar, text="PNG", style="Quiet.TButton", width=6)
+    btn_png.pack(side=tk.RIGHT, padx=(4, 0))
+    btn_run = ttk.Button(top_bar, text="Analiz Et", style="Primary.TButton")
+    btn_run.pack(side=tk.RIGHT, padx=(8, 4))
 
-    ttk.Label(top_frame, text="Kontrol (Opsiyonel):").grid(row=2, column=0, sticky=tk.W, padx=4, pady=2)
-    ttk.Entry(top_frame, textvariable=ctrl_var).grid(row=2, column=1, columnspan=2, sticky=tk.EW, padx=4, pady=2)
-    ttk.Button(
-        top_frame,
-        text="Kontrol Seç...",
-        command=lambda: ctrl_var.set(filedialog.askdirectory(initialdir=ctrl_var.get() or dir_var.get()) or ctrl_var.get()),
-    ).grid(row=2, column=3, padx=4, pady=2)
-
-    btn_col = ttk.Frame(top_frame)
-    btn_col.grid(row=0, column=4, rowspan=3, padx=(8, 2), sticky=tk.NS)
-
-    # --- KPI Kartları ---
-    kpi_bar = ttk.Frame(root, padding=(8, 2))
-    kpi_bar.pack(fill=tk.X)
+    # --- 2. Sade 4'lü Özet Şeridi ---
+    kpi_bar = ttk.Frame(root, style="App.TFrame")
+    kpi_bar.pack(fill=tk.X, padx=14, pady=(0, 8))
     kpi_specs = [
-        ("steps", "Geçerli / Atlanan (Q02)"),
-        ("div4d", "Ort. 4B Büyüme [/sa]"),
-        ("iso24", "24sa Eş-Faz [/sa]"),
-        ("green", "Poligonal Green (>=95%)"),
-        ("stress", "Zirve Φ_stres / Alarm"),
-        ("render", "Canlı Tk Çizim (<=200ms)"),
+        ("div4d", "Ortalama Büyüme"),
+        ("stress", "Stres Durumu"),
+        ("green", "Green Tutarlılığı"),
+        ("step_lat", "Kare ve Tepki"),
     ]
+    kpi_val_labels: dict[str, ttk.Label] = {}
     for col_i, (k_key, k_title) in enumerate(kpi_specs):
         kpi_bar.columnconfigure(col_i, weight=1)
-        card = ttk.Frame(kpi_bar, style="KPI.TFrame")
-        card.grid(row=0, column=col_i, sticky=tk.EW, padx=3)
-        ttk.Label(card, text=k_title, style="KPITitle.TLabel").pack(anchor=tk.W)
-        ttk.Label(card, textvariable=kpi_vars[k_key], style="KPIVal.TLabel").pack(anchor=tk.W)
+        card_wrap = tk.Frame(kpi_bar, bg=bg_card, highlightbackground=border_col, highlightthickness=1)
+        card_wrap.grid(row=0, column=col_i, sticky=tk.EW, padx=(0 if col_i == 0 else 6, 0))
+        inner = ttk.Frame(card_wrap, style="Card.TFrame", padding=(12, 7))
+        inner.pack(fill=tk.X)
+        ttk.Label(inner, text=k_title, style="KPITitle.TLabel").pack(anchor=tk.W)
+        lbl_v = ttk.Label(inner, textvariable=kpi_vars[k_key], style="KPIVal.TLabel")
+        lbl_v.pack(anchor=tk.W, pady=(1, 0))
+        kpi_val_labels[k_key] = lbl_v
 
-    # --- 2 Sekmeli Notebook ---
-    notebook = ttk.Notebook(root)
-    notebook.pack(fill=tk.BOTH, expand=True, padx=8, pady=4)
+    # --- 3. 2 Sade Sekme ---
+    notebook = ttk.Notebook(root, style="Clean.TNotebook")
+    notebook.pack(fill=tk.BOTH, expand=True, padx=14, pady=(0, 6))
 
-    tab_view = ttk.Frame(notebook, padding=4)
-    tab_cmp = ttk.Frame(notebook, padding=6)
-    notebook.add(tab_view, text="  1. Etkileşimli 4B Kinematik & Stres Ekranı  ")
-    notebook.add(tab_cmp, text="  2. 3-Motor Karşılaştırma & Şeffaf Hata/Atlanan Kareler  ")
+    tab_view = ttk.Frame(notebook, style="Card.TFrame", padding=8)
+    tab_cmp = ttk.Frame(notebook, style="Card.TFrame", padding=10)
+    notebook.add(tab_view, text="  Görünüm  ")
+    notebook.add(tab_cmp, text="  Karşılaştırma & Kayıtlar  ")
 
-    img_label = ttk.Label(tab_view, text="Analiz çıktısı burada görüntülenecek", anchor=tk.CENTER)
-    img_label.pack(fill=tk.BOTH, expand=True, padx=4, pady=4)
+    img_label = ttk.Label(tab_view, text="Yükleniyor...", style="Muted.TLabel", anchor=tk.CENTER)
+    img_label.pack(fill=tk.BOTH, expand=True, padx=2, pady=(2, 6))
 
-    nav_frame = ttk.Frame(tab_view, padding=4)
+    nav_frame = ttk.Frame(tab_view, style="Card.TFrame", padding=(4, 4))
     nav_frame.pack(fill=tk.X)
-    slider = ttk.Scale(nav_frame, from_=0, to=0, orient=tk.HORIZONTAL)
+    slider = ttk.Scale(nav_frame, from_=0, to=0, orient=tk.HORIZONTAL, style="Clean.Horizontal.TScale")
 
-    # Sekme 2: Üstte 3 Motor Karşılaştırma Tablosu, Altta Şeffaf Atlanan Kareler Tablosu
-    cmp_box = ttk.LabelFrame(tab_cmp, text="Baseline (Farnebäck) vs Yöntem A (TV-L1) vs Yöntem B / R03 (DIS) — seed=42", padding=6)
-    cmp_box.pack(fill=tk.BOTH, expand=True, pady=(0, 6))
-    cmp_cols = ("role", "steps", "div4d", "iso24", "green", "rel", "stress", "time", "sha")
-    cmp_tree = ttk.Treeview(cmp_box, columns=cmp_cols, show="headings", height=6)
+    # Sekme 2: 3 Motor Karşılaştırma + Atlanan Kareler
+    cmp_hdr = ttk.Frame(tab_cmp, style="Card.TFrame")
+    cmp_hdr.pack(fill=tk.X, pady=(0, 6))
+    ttk.Label(cmp_hdr, text="3 Akış Motoru Karşılaştırması (seed=42)", style="Card.TLabel", font=("Segoe UI", 10, "bold")).pack(side=tk.LEFT)
+    btn_cmp = ttk.Button(cmp_hdr, text="3 Motoru Karşılaştır", style="Primary.TButton")
+    btn_cmp.pack(side=tk.RIGHT)
+
+    cmp_cols = ("role", "steps", "div4d", "green", "rel", "stress", "time", "sha")
+    cmp_tree = ttk.Treeview(tab_cmp, columns=cmp_cols, show="headings", height=5)
     for cid, htxt, wid in (
-        ("role", "Akış Motoru / Rol", 175),
-        ("steps", "Geçerli/Atlanan", 105),
-        ("div4d", "Ort. 4B Büyüme", 110),
-        ("iso24", "24sa Eş-Faz", 95),
-        ("green", "Green Uyumu", 95),
-        ("rel", "Güvenilir ROI", 95),
+        ("role", "Motor", 155),
+        ("steps", "Geçerli / Atlanan", 105),
+        ("div4d", "Ort. Büyüme", 105),
+        ("green", "Green", 80),
+        ("rel", "Güven", 80),
         ("stress", "Zirve Φ / Alarm", 125),
         ("time", "Süre [sn]", 75),
-        ("sha", "CLI=GUI SHA-256", 145),
+        ("sha", "CLI = GUI SHA-256", 145),
     ):
         cmp_tree.heading(cid, text=htxt)
         cmp_tree.column(cid, width=wid, anchor=tk.CENTER)
-    cmp_tree.pack(fill=tk.BOTH, expand=True)
+    cmp_tree.pack(fill=tk.X, pady=(0, 12))
 
-    skip_box = ttk.LabelFrame(tab_cmp, text="Şeffaf Hata & Atlanan Kare Kayıtları (M01 / Q02 — Hiçbir Hatalı Kare Gizlenmez)", padding=6)
-    skip_box.pack(fill=tk.BOTH, expand=True)
+    ttk.Label(tab_cmp, text="Atlanan Kare Kayıtları (M01 / Q02 Şeffaflık)", style="Card.TLabel", font=("Segoe UI", 10, "bold")).pack(
+        anchor=tk.W, pady=(0, 6)
+    )
     skip_cols = ("pair", "dt", "code", "reason")
-    skip_tree = ttk.Treeview(skip_box, columns=skip_cols, show="headings", height=8)
+    skip_tree = ttk.Treeview(tab_cmp, columns=skip_cols, show="headings", height=7)
     for cid, htxt, wid in (
-        ("pair", "Kare Çifti (t -> t+1)", 150),
-        ("dt", "Δt [sa]", 80),
-        ("code", "Hata Kodu", 175),
-        ("reason", "Teknik Açıklama", 580),
+        ("pair", "Kare Çifti", 135),
+        ("dt", "Δt [sa]", 75),
+        ("code", "Hata Kodu", 165),
+        ("reason", "Açıklama", 520),
     ):
         skip_tree.heading(cid, text=htxt)
         skip_tree.column(cid, width=wid, anchor=tk.W if cid == "reason" else tk.CENTER)
@@ -509,138 +596,244 @@ def launch_dressed_tkinter_pc_gui_v2(
             except Exception:
                 pass
             play_state["after_id"] = None
-        play_btn.configure(text="Oynat")
+        play_btn.configure(text="▶ Oynat")
 
     def _refresh_skipped_table() -> None:
         for row_id in skip_tree.get_children():
             skip_tree.delete(row_id)
         if not session.skipped_steps_summary:
-            skip_tree.insert("", tk.END, values=("-", "-", "0 Hata", "Tüm kare çiftleri M01/Q02 kabul kapısından geçti."))
+            skip_tree.insert("", tk.END, values=("-", "-", "0 Hata", "Tüm kare çiftleri başarıyla işlendi."))
             return
         for sk in session.skipped_steps_summary:
             skip_tree.insert(
                 "",
                 tk.END,
-                values=(f"{sk['frame_id_t']} -> {sk['frame_id_t1']}", f"{sk['dt_hours']:.2f}", sk["error_code"], sk["reason"]),
+                values=(f"{sk['frame_id_t']} → {sk['frame_id_t1']}", f"{sk['dt_hours']:.2f}", sk["error_code"], sk["reason"]),
             )
 
     def _show_step(idx: int) -> None:
         if not session.cached_frames_rgb:
             return
+        idx = int(np.clip(idx, 0, len(session.cached_frames_rgb) - 1))
         t0 = time.perf_counter()
         frame_rgb, met, _ = session.get_frame_view(idx)
-        photo, backend = rgb_array_to_tk_photoimage(frame_rgb, tk, master=root)
+        photo, _ = rgb_array_to_tk_photoimage(frame_rgb, tk, master=root)
         tk_img_ref["photo"] = photo
         img_label.configure(image=photo, text="")
         step_var.set(idx)
         root.update_idletasks()
         e2e_ms = (time.perf_counter() - t0) * 1000.0
-        kpi_vars["render"].set(f"{e2e_ms:.2f} ms ({backend})")
-        latency_var.set(f"Uçtan Uca Tk Çizim: {e2e_ms:.2f} ms (F05 <= 200 ms) | Adım {idx + 1}/{len(session.cached_frames_rgb)}")
-        al_tag = " [STRES ALARMI]" if met.get("is_stress_alarm") else ""
+        n_total = len(session.cached_frames_rgb)
+        kpi_vars["step_lat"].set(f"{n_total} kare · {e2e_ms:.0f} ms")
+        step_badge_var.set(f"Adım {idx + 1} / {n_total}  ·  {met['timestamp_t1_hours']} sa")
+        is_al = bool(met.get("is_stress_alarm"))
+        al_str = "STRES ALARMI" if is_al else "Normal"
         status_var.set(
-            f"t={met['timestamp_t1_hours']} sa | Büyüme={met['mean_growth_rate_per_h']:+.5f}/sa | "
-            f"Φ_stres={met.get('phi_stress', 0.0):+.2f}{al_tag} | "
-            f"Güven=%{met['reliable_pixel_ratio'] * 100:.1f} | Green=%{met['green_agreement_ratio'] * 100:.1f}"
+            f"t = {met['timestamp_t1_hours']} sa  ·  Büyüme: {met['mean_growth_rate_per_h']:+.5f}/sa  ·  "
+            f"Φ = {met.get('phi_stress', 0.0):.2f} ({al_str})  ·  Green: %{met['green_agreement_ratio'] * 100:.1f}"
         )
 
+    def _on_slider_move(val: str) -> None:
+        if slider_guard["updating"] or not session.cached_frames_rgb:
+            return
+        _show_step(int(round(float(val))))
+
     def _toggle_play() -> None:
-        if not session.cached_frames_rgb:
+        if worker_state["busy"] or not session.cached_frames_rgb:
             return
         if play_state["playing"]:
             _stop_playback()
             return
         play_state["playing"] = True
-        play_btn.configure(text="Duraklat")
+        play_btn.configure(text="❚❚ Duraklat")
 
         def _tick() -> None:
-            if not play_state["playing"] or not session.cached_frames_rgb:
+            if not play_state["playing"] or not session.cached_frames_rgb or worker_state["closing"]:
                 return
             nxt = (step_var.get() + 1) % len(session.cached_frames_rgb)
+            slider_guard["updating"] = True
             slider.set(nxt)
+            slider_guard["updating"] = False
             _show_step(nxt)
             play_state["after_id"] = root.after(350, _tick)
 
         _tick()
 
-    def _run_analysis() -> None:
-        _stop_playback()
-        status_var.set("Analiz çalıştırılıyor (M01 -> M02 -> M03, seed=42)...")
-        root.update_idletasks()
-        ctrl_p = Path(ctrl_var.get().strip()) if ctrl_var.get().strip() else None
-        res = session.load_and_run_sequence(
-            Path(dir_var.get()),
-            flow_method=engine_var.get(),  # type: ignore[arg-type]
-            seed=42,
-            max_cached_steps=52,
-            control_plant_dir=ctrl_p,
-        )
-        if not res["ok"]:
-            err = res["error"]
-            messagebox.showwarning(
-                "M04 Giriş / Veri Uyarısı",
-                f"{err['user_message']}\n\nHata Kodu: {err['error_code']}\nHata Dökümü: {err['dump_file_path']}",
-            )
-            status_var.set(f"Uyarı ({err['error_code']}): Hata dökümü kaydedildi -> {err['dump_file_path']}")
-            return
-        md = res["metadata"]
-        kpi_vars["steps"].set(f"{md['valid_steps']} / {md['skipped_steps']}")
-        kpi_vars["div4d"].set(f"{md['mean_div_4d_per_h']:+.5f}")
-        kpi_vars["iso24"].set(f"{md['mean_isophase_24h_div_per_h']:+.5f}")
-        kpi_vars["green"].set(f"%{md['mean_green_agreement_ratio'] * 100:.2f}")
-        al_h = md.get("first_sustained_alarm_hour")
-        kpi_vars["stress"].set(f"{md['peak_phi_stress']:+.2f} | " + (f"Alarm @{al_h}h" if al_h is not None else "Normal"))
-        _refresh_skipped_table()
-        n = len(session.cached_frames_rgb)
-        slider.configure(from_=0, to=max(0, n - 1))
-        slider.set(0)
-        if n > 0:
-            _show_step(0)
+    def _set_busy(is_busy: bool, label: str = "") -> None:
+        worker_state["busy"] = is_busy
+        if is_busy:
+            worker_state["t0"] = time.perf_counter()
+            worker_state["label"] = label
+            btn_run.configure(state="disabled")
+            btn_cmp.configure(state="disabled")
+            btn_browse.configure(state="disabled")
+            progress_bar.start(12)
+            status_var.set(f"{label}...")
         else:
-            img_label.configure(image="", text="Tüm kare çiftleri M01 güvenlik kapısı tarafından atlandı (Sekme 2'ye bakın).")
-            status_var.set("Uyarı: Geçerli kare çifti kalmadı; şeffaf nedenler Sekme 2'de listelendi.")
+            progress_bar.stop()
+            btn_run.configure(state="normal")
+            btn_cmp.configure(state="normal")
+            btn_browse.configure(state="normal")
+
+    def _poll_worker() -> None:
+        nonlocal session
+        worker_state["poll_id"] = None
+        if worker_state["closing"]:
+            return
+        try:
+            msg_kind, payload = work_queue.get_nowait()
+        except queue.Empty:
+            if worker_state["busy"]:
+                elapsed = time.perf_counter() - worker_state["t0"]
+                status_var.set(f"{worker_state['label']} ({elapsed:.1f} sn)...")
+                worker_state["poll_id"] = root.after(80, _poll_worker)
+            return
+
+        if msg_kind == "analysis_done":
+            w_sess, res = payload
+            _set_busy(False)
+            if not res.get("ok"):
+                err = res.get("error", {})
+                messagebox.showwarning(
+                    "M04 Giriş / Veri Uyarısı",
+                    f"{err.get('user_message', 'Geçersiz veri')}\n\n"
+                    f"Hata Kodu: {err.get('error_code', 'ERR_UNKNOWN')}\n"
+                    f"Hata Dökümü: {err.get('dump_file_path', '-')}",
+                )
+                status_var.set(f"Uyarı ({err.get('error_code', 'ERR')}): {err.get('user_message', '')}")
+                return
+            session = w_sess
+            md = res["metadata"]
+            kpi_vars["div4d"].set(f"{md['mean_div_4d_per_h']:+.5f} /sa")
+            kpi_vars["green"].set(f"%{md['mean_green_agreement_ratio'] * 100:.1f}")
+            al_h = md.get("first_sustained_alarm_hour")
+            if al_h is not None:
+                kpi_vars["stress"].set(f"ALARM ({al_h:g} sa · Φ {md['peak_phi_stress']:.2f})")
+                kpi_val_labels["stress"].configure(style="KPIAlarm.TLabel")
+            else:
+                kpi_vars["stress"].set(f"Normal (Φ {md['peak_phi_stress']:.2f})")
+                kpi_val_labels["stress"].configure(style="KPIOk.TLabel")
+            _refresh_skipped_table()
+            n = len(session.cached_frames_rgb)
+            slider_guard["updating"] = True
+            slider.configure(from_=0, to=max(0, n - 1))
+            slider.set(0)
+            slider_guard["updating"] = False
+            if n > 0:
+                _show_step(0)
+            else:
+                img_label.configure(image="", text="Tüm kare çiftleri M01 kapısında atlandı (Karşılaştırma & Kayıtlar sekmesine bakın).")
+                status_var.set("Geçerli kare çifti kalmadı; detaylar Kayıtlar sekmesinde.")
+            return
+
+        if msg_kind == "compare_done":
+            rows = payload
+            _set_busy(False)
+            for row_id in cmp_tree.get_children():
+                cmp_tree.delete(row_id)
+            for r in rows:
+                if not r.get("ok"):
+                    cmp_tree.insert("", tk.END, values=(r["role_label"], "HATA", "-", "-", "-", "-", "-", "-"))
+                    continue
+                al_str = f"@{r['first_sustained_alarm_hour']}h" if r["first_sustained_alarm_hour"] is not None else "Normal"
+                sha_str = f"{'OK ' if r['sha256_cli_gui_identical'] else 'FARK '}{r['cli_json_sha256'][:10]}"
+                cmp_tree.insert(
+                    "",
+                    tk.END,
+                    values=(
+                        r["role_label"],
+                        f"{r['valid_steps']} / {r['skipped_steps']}",
+                        f"{r['mean_div_4d_per_h']:+.5f}",
+                        f"%{r['mean_green_agreement_ratio'] * 100:.1f}",
+                        f"%{r['mean_reliable_ratio'] * 100:.0f}",
+                        f"{r['peak_phi_stress']:.2f} ({al_str})",
+                        f"{r['runtime_seconds']:.2f}",
+                        sha_str,
+                    ),
+                )
+            notebook.select(tab_cmp)
+            status_var.set("3 motor karşılaştırması tamamlandı.")
+            return
+
+        if msg_kind == "unexpected_error":
+            _set_busy(False)
+            status_var.set(f"Hata koruması: {payload}")
+            messagebox.showwarning("M04 Hata Koruması", str(payload))
+
+    def _run_analysis() -> None:
+        if worker_state["busy"]:
+            return
+        _stop_playback()
+        target_dir = Path(dir_var.get().strip())
+        flow_m = engine_labels.get(engine_label_var.get(), "tvl1")
+        ctrl_p = Path(ctrl_var.get().strip()) if ctrl_var.get().strip() else None
+        _set_busy(True, f"Analiz ediliyor ({target_dir.name} · {engine_label_var.get()})")
+
+        def _analysis_worker() -> None:
+            try:
+                w_sess = DesktopAnalysisSession(error_log_dir=project_root / "outputs" / "week9_gui_acceptance")
+                res = w_sess.load_and_run_sequence(
+                    target_dir,
+                    flow_method=flow_m,  # type: ignore[arg-type]
+                    seed=42,
+                    max_cached_steps=52,
+                    control_plant_dir=ctrl_p,
+                )
+                work_queue.put(("analysis_done", (w_sess, res)))
+            except Exception as exc:
+                work_queue.put(("unexpected_error", f"{type(exc).__name__}: {exc}"))
+
+        threading.Thread(target=_analysis_worker, daemon=True).start()
+        worker_state["poll_id"] = root.after(80, _poll_worker)
+
+    def _on_preset(_evt: Any) -> None:
+        sel = preset_cb.get()
+        if sel in presets:
+            p_path, c_path = presets[sel]
+            dir_var.set(str(p_path))
+            ctrl_var.set(str(c_path) if c_path is not None else "")
+            if not worker_state["busy"]:
+                _run_analysis()
+
+    preset_cb.bind("<<ComboboxSelected>>", _on_preset)
 
     def _run_compare_3_engines() -> None:
+        if worker_state["busy"]:
+            return
         _stop_playback()
-        pdir = Path(dir_var.get())
+        pdir = Path(dir_var.get().strip())
         if not (pdir / "timestamps.csv").exists():
             messagebox.showwarning("M04 Giriş Uyarısı", f"Geçersiz bitki klasörü: {pdir}")
             return
-        status_var.set("3 Akış Motoru (Farnebäck, TV-L1, R03 DIS) seed=42 ile karşılaştırılıyor...")
-        root.update_idletasks()
         ctrl_p = Path(ctrl_var.get().strip()) if ctrl_var.get().strip() else None
-        rows = compare_multi_engine_on_sequence(
-            pdir,
-            project_root / "outputs" / "week9_gui_acceptance" / "gui_live_compare",
-            control_plant_dir=ctrl_p,
-            seed=42,
-            verify_parity=True,
-        )
-        for row_id in cmp_tree.get_children():
-            cmp_tree.delete(row_id)
-        for r in rows:
-            if not r.get("ok"):
-                cmp_tree.insert("", tk.END, values=(r["role_label"], "HATA", "-", "-", "-", "-", "-", "-", "-"))
-                continue
-            al_str = f"@{r['first_sustained_alarm_hour']}h" if r["first_sustained_alarm_hour"] is not None else "Normal"
-            sha_str = f"{'OK ' if r['sha256_cli_gui_identical'] else 'FARK '}{r['cli_json_sha256'][:10]}"
-            cmp_tree.insert(
-                "",
-                tk.END,
-                values=(
-                    r["role_label"],
-                    f"{r['valid_steps']} / {r['skipped_steps']}",
-                    f"{r['mean_div_4d_per_h']:+.5f}",
-                    f"{r['mean_isophase_24h_div_per_h']:+.5f}",
-                    f"%{r['mean_green_agreement_ratio'] * 100:.2f}",
-                    f"%{r['mean_reliable_ratio'] * 100:.1f}",
-                    f"{r['peak_phi_stress']:+.2f} ({al_str})",
-                    f"{r['runtime_seconds']:.2f}",
-                    sha_str,
-                ),
-            )
-        notebook.select(tab_cmp)
-        status_var.set("3 Akış Motoru karşılaştırması ve CLI-GUI SHA-256 eşlik kontrolü tamamlandı.")
+        _set_busy(True, f"3 motor karşılaştırılıyor ({pdir.name})")
+
+        def _compare_worker() -> None:
+            try:
+                rows = compare_multi_engine_on_sequence(
+                    pdir,
+                    project_root / "outputs" / "week9_gui_acceptance" / "gui_live_compare",
+                    control_plant_dir=ctrl_p,
+                    seed=42,
+                    verify_parity=True,
+                )
+                work_queue.put(("compare_done", rows))
+            except Exception as exc:
+                work_queue.put(("unexpected_error", f"{type(exc).__name__}: {exc}"))
+
+        threading.Thread(target=_compare_worker, daemon=True).start()
+        worker_state["poll_id"] = root.after(80, _poll_worker)
+
+    def _on_close() -> None:
+        worker_state["closing"] = True
+        _stop_playback()
+        if worker_state["poll_id"] is not None:
+            try:
+                root.after_cancel(worker_state["poll_id"])
+            except Exception:
+                pass
+            worker_state["poll_id"] = None
+        root.destroy()
 
     def _export_session() -> None:
         if session.report is None:
@@ -652,9 +845,9 @@ def launch_dressed_tkinter_pc_gui_v2(
         try:
             rep_path = session.export_current_session(Path(out_dir))
             sha = compute_file_sha256(rep_path)
-            messagebox.showinfo("Rapor Dışa Aktarıldı (F05)", f"Kaydedildi:\n{rep_path}\n\nSHA-256: {sha[:20]}...")
+            messagebox.showinfo("Rapor Kaydedildi (F05)", f"Kaydedildi:\n{rep_path}\n\nSHA-256: {sha[:20]}...")
         except Exception as exc:
-            messagebox.showwarning("Dışa Aktarım Hatası (M04 Fail-Safe)", str(exc))
+            messagebox.showwarning("Dışa Aktarım Hatası", str(exc))
 
     def _save_active_png() -> None:
         if not session.cached_frames_rgb:
@@ -670,29 +863,43 @@ def launch_dressed_tkinter_pc_gui_v2(
             return
         frame_rgb, _, _ = session.get_frame_view(step_var.get())
         safe_imwrite(Path(out_file), cv2.cvtColor(frame_rgb, cv2.COLOR_RGB2BGR))
-        messagebox.showinfo("Panel Kaydedildi", f"Aktif 4-panelli görüntü kaydedildi:\n{out_file}")
+        messagebox.showinfo("Kaydedildi", f"Görüntü kaydedildi:\n{out_file}")
 
-    ttk.Button(btn_col, text="Analizi Çalıştır (seed=42)", command=_run_analysis, width=23).pack(fill=tk.X, pady=1)
-    ttk.Button(btn_col, text="3 Motoru Karşılaştır", command=_run_compare_3_engines, width=23).pack(fill=tk.X, pady=1)
-    row_exp = ttk.Frame(btn_col)
-    row_exp.pack(fill=tk.X, pady=1)
-    ttk.Button(row_exp, text="JSON/CSV", command=_export_session, width=11).pack(side=tk.LEFT, padx=(0, 2))
-    ttk.Button(row_exp, text="PNG Kaydet", command=_save_active_png, width=11).pack(side=tk.LEFT)
+    btn_run.configure(command=_run_analysis)
+    btn_cmp.configure(command=_run_compare_3_engines)
+    btn_json.configure(command=_export_session)
+    btn_png.configure(command=_save_active_png)
 
-    ttk.Button(nav_frame, text="< Önceki", command=lambda: _show_step(max(0, step_var.get() - 1))).pack(side=tk.LEFT, padx=3)
-    play_btn = ttk.Button(nav_frame, text="Oynat", command=_toggle_play, width=9)
-    play_btn.pack(side=tk.LEFT, padx=3)
-    slider.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=6)
-    slider.configure(command=lambda val: _show_step(int(round(float(val)))))
-    ttk.Button(nav_frame, text="Sonraki >", command=lambda: _show_step(min(len(session.cached_frames_rgb) - 1, step_var.get() + 1))).pack(
-        side=tk.LEFT, padx=3
+    ttk.Button(nav_frame, text="◀", style="Quiet.TButton", width=3, command=lambda: _show_step(max(0, step_var.get() - 1))).pack(
+        side=tk.LEFT, padx=(0, 4)
     )
-    ttk.Label(nav_frame, textvariable=latency_var).pack(side=tk.RIGHT, padx=6)
+    play_btn = ttk.Button(nav_frame, text="▶ Oynat", style="Quiet.TButton", command=_toggle_play, width=10)
+    play_btn.pack(side=tk.LEFT, padx=(0, 4))
+    ttk.Button(
+        nav_frame,
+        text="▶",
+        style="Quiet.TButton",
+        width=3,
+        command=lambda: _show_step(min(max(0, len(session.cached_frames_rgb) - 1), step_var.get() + 1)),
+    ).pack(side=tk.LEFT, padx=(0, 10))
+    slider.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 10))
+    slider.configure(command=_on_slider_move)
+    ttk.Label(nav_frame, textvariable=step_badge_var, style="Muted.TLabel").pack(side=tk.RIGHT)
 
     root.bind("<Left>", lambda _e: _show_step(max(0, step_var.get() - 1)))
     root.bind("<Right>", lambda _e: _show_step(min(max(0, len(session.cached_frames_rgb) - 1), step_var.get() + 1)))
+    root.bind("<space>", lambda _e: _toggle_play())
+    root.protocol("WM_DELETE_WINDOW", _on_close)
 
-    ttk.Label(root, textvariable=status_var, relief=tk.SUNKEN, anchor=tk.W, padding=4).pack(fill=tk.X, side=tk.BOTTOM)
+    bottom_bar = ttk.Frame(root, style="App.TFrame", padding=(14, 2, 14, 8))
+    bottom_bar.pack(fill=tk.X, side=tk.BOTTOM)
+    ttk.Label(bottom_bar, textvariable=status_var, style="Footer.TLabel", anchor=tk.W).pack(side=tk.LEFT, fill=tk.X, expand=True)
+    progress_bar = ttk.Progressbar(bottom_bar, mode="indeterminate", length=140, style="Clean.Horizontal.TProgressbar")
+    progress_bar.pack(side=tk.RIGHT, padx=(8, 0))
+
+    if (Path(init_dir) / "timestamps.csv").exists():
+        root.after(120, _run_analysis)
+
     root.mainloop()
     return 0
 

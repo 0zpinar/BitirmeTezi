@@ -158,6 +158,34 @@ def test_team_m01_m02_m03_m04_contract_integration_smoke() -> None:
     assert all(smoke["checks"].values())
 
 
+def test_minimalist_dashboard_preserves_real_leaf_photo_and_aspect_ratio(tmp_path: Path) -> None:
+    """Demoda Panel 1 zeytin yeşili maske boyaması yerine gerçek kamera fotoğrafını doğal renk ve en-boy oranıyla göstermeli."""
+    seq_dir = tmp_path / "white_bg_portrait_leaf"
+    bgrs: list[np.ndarray] = []
+    # Dikey (200x140) gerçek beyaz hidroponik tabla arka planı + ortada yeşil yaprak
+    for k in range(3):
+        rgb = np.full((200, 140, 3), [245, 245, 245], dtype=np.uint8)
+        r_leaf = 24 + k * 2
+        cv2.ellipse(rgb, (70, 100), (r_leaf, int(r_leaf * 1.3)), 0, 0, 360, (42, 138, 48), -1)
+        cv2.ellipse(rgb, (70 - r_leaf // 2, 100), (14, 10), -20, 0, 360, (55, 155, 58), -1)
+        cv2.ellipse(rgb, (70 + r_leaf // 2, 100), (14, 10), 20, 0, 360, (55, 155, 58), -1)
+        bgrs.append(cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR))
+    write_standard_plant_sequence(seq_dir, bgrs, [0.0, 4.0, 8.0])
+
+    sess = DesktopAnalysisSession(error_log_dir=tmp_path / "real_photo_logs")
+    out = sess.load_and_run_sequence(seq_dir, modality="RGB", expected_period_hours=4.0, flow_method="farneback", seed=42)
+    assert out["ok"] is True and len(sess.cached_frames_rgb) >= 2
+
+    panel_rgb, _, _ = sess.get_frame_view(0)
+    # Sol üst panel (Panel 1: Gerçek Görüntü) içindeki fotoğraf alanında beyaz arka plan zeytin yeşiline dönmemiş olmalı
+    tl_region = panel_rgb[45:255, 120:260]
+    bg_corner = panel_rgb[50:80, 145:175]
+    assert float(np.mean(bg_corner)) > 210.0, f"Gerçek beyaz arka plan korunmadı: mean={float(np.mean(bg_corner)):.1f}"
+    # Merkezde yeşil yaprak doğal yeşil olarak görünmeli (G > R ve G > B)
+    leaf_center = tl_region[90:120, 55:85]
+    assert float(np.mean(leaf_center[:, :, 1])) > float(np.mean(leaf_center[:, :, 0])) + 20.0
+
+
 if __name__ == "__main__":
     import sys
 

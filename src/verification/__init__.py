@@ -1,5 +1,11 @@
 """Sentetik Doğrulama (Verification / T-VER-01, R01 & 4B Sahne Akışı) paketi."""
 
+from verification.external_validation import (
+    download_npec_quinoa_external_drought_pairs,
+    download_wikimedia_fittonia_recovery_sequence,
+    evaluate_and_render_external_quinoa_validation,
+    import_external_folder_or_video_to_schema,
+)
 from verification.m02_harness import (
     M02AcceptanceReport,
     evaluate_m02_engine_on_samples,
@@ -139,6 +145,9 @@ __all__ = [
     "compute_polygonal_green_boundary_flux",
     "compute_r06_regional_apex_and_trimmed_kinematics",
     "create_synthetic_rosette_base",
+    "download_npec_quinoa_external_drought_pairs",
+    "download_wikimedia_fittonia_recovery_sequence",
+    "evaluate_and_render_external_quinoa_validation",
     "evaluate_dual_mode_drought_pair",
     "evaluate_fair_flow_models",
     "evaluate_flow_prediction",
@@ -155,6 +164,7 @@ __all__ = [
     "generate_synthetic_4d_rgbd_pair",
     "generate_synthetic_pair",
     "get_hardware_summary",
+    "import_external_folder_or_video_to_schema",
     "launch_dressed_tkinter_pc_gui_v2",
     "launch_tkinter_desktop_gui",
     "render_24h_isophase_circadian_curve_png",

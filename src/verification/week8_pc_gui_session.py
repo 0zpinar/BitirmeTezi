@@ -13,6 +13,7 @@ Sözleşme Uyumu:
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
+import csv
 from datetime import datetime, timezone
 import json
 from pathlib import Path
@@ -26,7 +27,7 @@ from common.contracts import M01Output, M02Output, M03Output
 from common.errors import CorruptInputError, InvalidFrameError, PlantKinematicsError
 from m01.depth_anchoring import run_m01_timeseries
 from m01.preprocessing import M01Config, M01Preprocessor
-from m01.schema import PlantSequenceLoader, safe_imwrite
+from m01.schema import PlantSequenceLoader, parse_timestamp_to_hours, safe_imwrite
 from m02.engines import FarnebackEngine, TVL1Engine
 from m04.base import ExperimentReporterBase
 from verification.mvp_pipeline import (
@@ -54,13 +55,53 @@ class GUIErrorDumpRecord:
     dump_file_path: str
 
 
+def _infer_median_period_from_timestamps_csv(pdir: Path, fallback: float = 0.25) -> float:
+    """Harici RGB klasörlerinde timestamps.csv üzerinden medyan çekim periyodunu (saat) otomatik çıkarır."""
+    csv_path = pdir / "timestamps.csv"
+    if not csv_path.exists():
+        return float(fallback)
+    try:
+        hours: list[float] = []
+        ref_dt: datetime | None = None
+        with csv_path.open("r", newline="", encoding="utf-8") as f:
+            reader = csv.DictReader(f)
+            if not reader.fieldnames:
+                return float(fallback)
+            for row in reader:
+                raw_h = str(row.get("elapsed_hours", "") or "").strip()
+                raw_iso = str(row.get("timestamp_iso", "") or "").strip()
+                if raw_h:
+                    val, _ = parse_timestamp_to_hours(raw_h)
+                elif raw_iso:
+                    val, ref_dt = parse_timestamp_to_hours(raw_iso, ref_dt)
+                else:
+                    continue
+                if np.isfinite(val):
+                    hours.append(float(val))
+        if len(hours) < 2:
+            return float(fallback)
+        hours.sort()
+        diffs = np.diff(np.asarray(hours, dtype=np.float64))
+        diffs = diffs[diffs > 1e-6]
+        if diffs.size == 0:
+            return float(fallback)
+        if diffs.size >= 2:
+            p25 = float(np.percentile(diffs, 25.0))
+            normal = diffs[diffs <= max(3.0 * p25, p25 + 1e-6)]
+            if normal.size > 0:
+                diffs = normal
+        return round(float(np.median(diffs)), 4)
+    except Exception:
+        return float(fallback)
+
+
 def _resolve_sequence_profile(
     pdir: Path,
     dataset_name: str = "auto",
     modality: Literal["RGB", "RGB-D", "NIR", "auto"] = "auto",
     expected_period_hours: float | None = None,
 ) -> tuple[str, Literal["RGB", "RGB-D", "NIR"], float, M01Config | None, int | None, str]:
-    """4 uluslararası benchmark grubu (RGB, 4B RGB-D, NGB Mısır, NIR ChronoRoot) için otomatik M01 profilini çözer."""
+    """4 uluslararası benchmark grubu ve harici RGB dizileri için otomatik M01 profilini çözer."""
     p_low = str(pdir).lower()
     name_low = pdir.name.lower()
     has_depth = any(pdir.glob("depth_*.png"))
@@ -101,8 +142,10 @@ def _resolve_sequence_profile(
             resolved_dt = 26.0
         elif resolved_mod == "NIR":
             resolved_dt = 24.0
-        else:
+        elif "aberystwyth" in p_low:
             resolved_dt = 0.25
+        else:
+            resolved_dt = _infer_median_period_from_timestamps_csv(pdir, fallback=0.25)
     else:
         resolved_dt = float(expected_period_hours)
 
@@ -122,6 +165,14 @@ def _resolve_sequence_profile(
         )
         # 2464x3280 arkadan aydınlatmalı ChronoRoot plakaları için deterministik 0.20 ölçeği (~656 px)
         max_input_dim = 656
+    elif ("external" in p_low or "quinoa" in p_low) and resolved_mod == "RGB":
+        profile_label = f"Harici RGB (Otomatik Δt={resolved_dt:g}sa)"
+        m01_cfg = M01Config(
+            enable_alignment=True,
+            min_plant_area_ratio=0.0004,
+            max_period_multiplier=2.5,
+            pre_flow_roi_isolation=True,
+        )
 
     return resolved_ds, resolved_mod, resolved_dt, m01_cfg, max_input_dim, profile_label
 
@@ -199,27 +250,56 @@ def compute_dual_mode_stress_series(
         d_mu, d_sd = _mu_sd([sag_series[i] for i in cal_idx], eps_floor=0.0020)
         r_mu, r_sd = _mu_sd([steps[i].curl_abs_mean_per_h for i in cal_idx], eps_floor=0.0045)
 
+    daily_ctrl_mode = bool(has_control and is_daily_nyquist)
+    dt_scale = min(1.0, 4.0 / max(med_dt, 0.25)) if daily_ctrl_mode else 1.0
+    test_g_smooth = [
+        0.5 * (float(steps[max(0, i - 1)].rolling_24h_div_4d_per_h) + float(steps[i].rolling_24h_div_4d_per_h))
+        for i in range(len(steps))
+    ]
+    ctrl_g_smooth = [
+        0.5 * (float(ctrl_steps[max(0, j - 1)].rolling_24h_div_4d_per_h) + float(ctrl_steps[j].rolling_24h_div_4d_per_h))
+        for j in range(len(ctrl_steps))
+    ]
+
     phi_list: list[float] = []
-    for st, sag_val in zip(steps, sag_series):
+    for idx_s, (st, sag_val) in enumerate(zip(steps, sag_series)):
         if has_control:
             t_h = float(st.timestamp_t1_hours)
-            win_pairs = [
-                (idx_c, cs)
-                for idx_c, cs in enumerate(ctrl_steps)
-                if (t_h - 28.0) <= float(cs.timestamp_t1_hours) <= (t_h + 12.0)
-            ]
-            if len(win_pairs) < 4:
-                win_pairs = list(enumerate(ctrl_steps))
-            w_st = [p[1] for p in win_pairs]
-            w_sg = [ctrl_sag[p[0]] for p in win_pairs]
-            gm, gs = _mu_sd([x.rolling_24h_div_4d_per_h for x in w_st], eps_floor=0.0022)
-            cm, cs_v = _mu_sd([x.circadian_amplitude_per_h for x in w_st], eps_floor=0.0020)
-            dm, ds = _mu_sd(w_sg, eps_floor=2.5e-4)
-            rm, rs = _mu_sd([x.curl_abs_mean_per_h for x in w_st], eps_floor=0.0020)
+            if daily_ctrl_mode:
+                win_pairs = [
+                    (idx_c, cs)
+                    for idx_c, cs in enumerate(ctrl_steps)
+                    if (t_h - 3.0 * med_dt) <= float(cs.timestamp_t1_hours) <= (t_h + 1.5 * med_dt)
+                ]
+                if len(win_pairs) < 3:
+                    win_pairs = list(enumerate(ctrl_steps))
+                w_st = [p[1] for p in win_pairs]
+                w_sg = [ctrl_sag[p[0]] for p in win_pairs]
+                gm, gs = _mu_sd([ctrl_g_smooth[p[0]] for p in win_pairs], eps_floor=0.0022 * dt_scale)
+                cm, cs_v = _mu_sd([x.circadian_amplitude_per_h for x in w_st], eps_floor=0.0020 * dt_scale)
+                dm, ds = _mu_sd(w_sg, eps_floor=2.5e-4 * dt_scale)
+                rm, rs = _mu_sd([x.curl_abs_mean_per_h for x in w_st], eps_floor=0.0020 * dt_scale)
+                g_cur = test_g_smooth[idx_s]
+            else:
+                win_pairs = [
+                    (idx_c, cs)
+                    for idx_c, cs in enumerate(ctrl_steps)
+                    if (t_h - 28.0) <= float(cs.timestamp_t1_hours) <= (t_h + 12.0)
+                ]
+                if len(win_pairs) < 4:
+                    win_pairs = list(enumerate(ctrl_steps))
+                w_st = [p[1] for p in win_pairs]
+                w_sg = [ctrl_sag[p[0]] for p in win_pairs]
+                gm, gs = _mu_sd([x.rolling_24h_div_4d_per_h for x in w_st], eps_floor=0.0022)
+                cm, cs_v = _mu_sd([x.circadian_amplitude_per_h for x in w_st], eps_floor=0.0020)
+                dm, ds = _mu_sd(w_sg, eps_floor=2.5e-4)
+                rm, rs = _mu_sd([x.curl_abs_mean_per_h for x in w_st], eps_floor=0.0020)
+                g_cur = float(st.rolling_24h_div_4d_per_h)
         else:
             gm, gs, cm, cs_v, dm, ds, rm, rs = g_mu, g_sd, c_mu, c_sd, d_mu, d_sd, r_mu, r_sd
+            g_cur = float(st.rolling_24h_div_4d_per_h)
 
-        z_g_drop = max(0.0, -(float(st.rolling_24h_div_4d_per_h) - gm) / gs)
+        z_g_drop = max(0.0, -(g_cur - gm) / gs)
         z_c_drop = max(0.0, -(float(st.circadian_amplitude_per_h) - cm) / cs_v)
         z_d_rise = max(0.0, (float(sag_val) - dm) / ds)
         z_r_rise = max(0.0, (float(st.curl_abs_mean_per_h) - rm) / rs)
@@ -249,6 +329,97 @@ def compute_dual_mode_stress_series(
     }
 
 
+def compute_ngb_sideview_growth_stress(
+    plant_dir: Path,
+    control_dir: Path,
+    steps: list[Any],
+    alarm_threshold: float = 1.65,
+    slow_ratio: float = 0.15,
+) -> dict[str, Any]:
+    """NGB yan-görünüm mısır: günlük piksel alan büyümesi (Sinan Kabak `m03.stres` kuralı) tabanlı stres bileşeni.
+
+    Yan görünümde ince yaprak şeritleri 24 saatte ~10–37 px kaydığı için optik akış güveni fiziksel olarak düşüktür
+    (WARN_LOW_CONFIDENCE). Bu yüzden mısırda erken stres, susuz bitkinin günlük piksel büyümesinin eşzamanlı
+    sulanan kontrolün (1 - slow_ratio) katının altına düşmesiyle ölçülür. Oran = 1 - slow_ratio iken
+    Phi = alarm_threshold olacak şekilde ölçeklenir; böylece "2 adım üst üste" kalıcı alarm kuralı
+    `stres_alarmi(esik=0.15, ust_uste=2)` ile birebir aynı günü verir.
+    """
+    from m01.drought_pipeline import segment_ngb_maize_roi
+
+    def _area_series(pdir: Path) -> dict[str, tuple[float, float]]:
+        ldr = PlantSequenceLoader(pdir, dataset_name="maize_sideview_real", expected_period_hours=24.0, modality="RGB")
+        out: dict[str, tuple[float, float]] = {}
+        for rec in ldr.records:
+            rgb, _, gt = ldr._read_single(rec)
+            if gt is not None and np.any(gt > 0):
+                m = gt > 0
+            else:
+                m = segment_ngb_maize_roi(rgb, color_order="RGB")[0] > 0
+            out[rec.frame_id] = (float(rec.elapsed_hours), float(np.count_nonzero(m)))
+        return out
+
+    dr = _area_series(Path(plant_dir))
+    ct = _area_series(Path(control_dir))
+    ct_sorted = sorted(ct.values())
+    ct_h = np.array([v[0] for v in ct_sorted], dtype=np.float64)
+    ct_a = np.array([v[1] for v in ct_sorted], dtype=np.float64)
+
+    phi: list[float] = []
+    ratios: list[float | None] = []
+    cap = 4.0 * float(alarm_threshold)
+    for st in steps:
+        r0, r1 = dr.get(st.frame_id_t), dr.get(st.frame_id_t1)
+        if r0 is None or r1 is None or ct_h.size < 2:
+            phi.append(0.0)
+            ratios.append(None)
+            continue
+        dt_days = max((r1[0] - r0[0]) / 24.0, 1e-3)
+        g_dr = (r1[1] - r0[1]) / dt_days
+        g_ct = (float(np.interp(r1[0], ct_h, ct_a)) - float(np.interp(r0[0], ct_h, ct_a))) / dt_days
+        if g_ct <= 0.0:
+            # Kontrol o aralıkta büyümemişse karşılaştırılamaz (stres_alarmi ile aynı kural)
+            phi.append(0.0)
+            ratios.append(None)
+            continue
+        ratio = g_dr / g_ct
+        val = max(0.0, 1.0 - ratio) / max(slow_ratio, 1e-6) * float(alarm_threshold)
+        phi.append(round(float(min(val, cap)), 4))
+        ratios.append(round(float(ratio), 4))
+    return {"phi_sideview": phi, "growth_ratio_vs_control": ratios, "slow_ratio": slow_ratio}
+
+
+def _merge_sideview_stress(stress: dict[str, Any], side: dict[str, Any], steps: list[Any]) -> dict[str, Any]:
+    """Kinematik Phi_stres ile NGB alan-büyüme bileşenini adım bazında max() ile birleştirir."""
+    thr = float(stress.get("alarm_threshold", 1.65))
+    kin = list(stress.get("phi_stress", []))
+    sv = list(side.get("phi_sideview", []))
+    if not kin or len(kin) != len(sv):
+        return stress
+    phi = [round(float(max(a, b)), 4) for a, b in zip(kin, sv)]
+    is_al = [bool(v >= thr) for v in phi]
+    req = 2 if len(steps) >= 4 else 1
+    run, first = 0, None
+    for st, flag in zip(steps, is_al):
+        run = run + 1 if flag else 0
+        if run >= req and first is None:
+            first = round(float(st.timestamp_t1_hours), 3)
+    out = dict(stress)
+    out.update(
+        {
+            "phi_stress": phi,
+            "phi_stress_kinematic": kin,
+            "phi_stress_ngb_sideview": sv,
+            "ngb_growth_ratio_vs_control": side.get("growth_ratio_vs_control", []),
+            "stress_score_01": [round(float(np.clip(v / (2.0 * thr), 0.0, 1.0)), 4) for v in phi],
+            "is_alarm": is_al,
+            "peak_phi_stress": round(float(max(phi)), 4),
+            "first_sustained_alarm_hour": first,
+            "calibration_source": f"{stress.get('calibration_source', 'none')}+ngb_sideview_area",
+        }
+    )
+    return out
+
+
 def _draw_dashed_segment_rgb(
     img: np.ndarray,
     p0: tuple[int, int],
@@ -273,6 +444,100 @@ def _draw_dashed_segment_rgb(
         cv2.line(img, (xa, ya), (xb, yb), color, thickness, cv2.LINE_AA)
 
 
+_UI_FONT_CACHE: dict[tuple[int, bool], Any] = {}
+
+
+def _get_ui_font(size: int, bold: bool = False) -> Any:
+    """Windows Segoe UI yazı tipini önbellekler; PIL/font yoksa None döndürür."""
+    key = (int(size), bool(bold))
+    if key in _UI_FONT_CACHE:
+        return _UI_FONT_CACHE[key]
+    font_obj: Any = None
+    try:
+        from PIL import ImageFont
+
+        candidates = (
+            [r"C:\Windows\Fonts\segoeuib.ttf", r"C:\Windows\Fonts\arialbd.ttf"]
+            if bold
+            else [r"C:\Windows\Fonts\segoeui.ttf", r"C:\Windows\Fonts\arial.ttf"]
+        )
+        for fp in candidates:
+            if Path(fp).exists():
+                font_obj = ImageFont.truetype(fp, size=size)
+                break
+    except Exception:
+        font_obj = None
+    _UI_FONT_CACHE[key] = font_obj
+    return font_obj
+
+
+def _to_ascii_fallback(text: str) -> str:
+    trans = str.maketrans("çÇğĞıİöÖşŞüÜΦ·", "cCgGiIoOsSuUF-")
+    return text.translate(trans)
+
+
+def _draw_clean_text_rgb(
+    canvas_rgb: np.ndarray,
+    items: list[tuple[int, int, str, int, bool, tuple[int, int, int], str]],
+) -> np.ndarray:
+    """Türkçe karakter destekli anti-aliased Segoe UI metin çizer; PIL/font yoksa cv2 yedeğine düşer.
+
+    items elemanları: (x, y, text, size_px, bold, rgb_color, anchor) — anchor: 'lt' | 'rt' | 'mt' | 'lm'
+    """
+    if not items:
+        return canvas_rgb
+    test_font = _get_ui_font(12, bold=False)
+    if test_font is not None:
+        from PIL import Image, ImageDraw
+
+        pil_im = Image.fromarray(canvas_rgb)
+        draw = ImageDraw.Draw(pil_im)
+        for x, y, text, sz, is_bold, col, anchor in items:
+            fnt = _get_ui_font(sz, bold=is_bold) or test_font
+            try:
+                draw.text((x, y), text, font=fnt, fill=col, anchor=anchor)
+            except Exception:
+                draw.text((x, y), text, font=fnt, fill=col)
+        return np.asarray(pil_im, dtype=np.uint8)
+
+    out = canvas_rgb.copy()
+    for x, y, text, sz, is_bold, col, anchor in items:
+        scale = max(0.30, float(sz) / 29.0)
+        thick = 2 if is_bold and sz >= 13 else 1
+        asc = _to_ascii_fallback(text)
+        (tw, th), _ = cv2.getTextSize(asc, cv2.FONT_HERSHEY_SIMPLEX, scale, thick)
+        dx = x - tw if anchor.startswith("r") else (x - tw // 2 if anchor.startswith("m") else x)
+        dy = y + th // 2 if anchor.endswith("m") else y + th
+        cv2.putText(out, asc, (int(dx), int(dy)), cv2.FONT_HERSHEY_SIMPLEX, scale, col, thick, cv2.LINE_AA)
+    return out
+
+
+def _letterbox_rgb(
+    img_rgb: np.ndarray,
+    target_w: int,
+    target_h: int,
+    bg_color: tuple[int, int, int] = (241, 245, 249),
+    pad_px: int = 4,
+) -> tuple[np.ndarray, float, int, int]:
+    """Görüntüyü en-boy oranını bozmadan (stretching olmadan) yumuşak açık zemin ortasına yerleştirir."""
+    h0, w0 = img_rgb.shape[:2]
+    avail_w = max(16, int(target_w) - 2 * pad_px)
+    avail_h = max(16, int(target_h) - 2 * pad_px)
+    scale = min(float(avail_w) / float(max(w0, 1)), float(avail_h) / float(max(h0, 1)))
+    nw = max(1, int(round(w0 * scale)))
+    nh = max(1, int(round(h0 * scale)))
+    interp = cv2.INTER_AREA if scale < 1.0 else cv2.INTER_CUBIC
+    resized = cv2.resize(img_rgb, (nw, nh), interpolation=interp)
+
+    canvas = np.empty((target_h, target_w, 3), dtype=np.uint8)
+    canvas[:, :] = bg_color
+    ox = (target_w - nw) // 2
+    oy = (target_h - nh) // 2
+    canvas[oy : oy + nh, ox : ox + nw] = resized
+    cv2.rectangle(canvas, (max(0, ox - 1), max(0, oy - 1)), (min(target_w - 1, ox + nw), min(target_h - 1, oy + nh)), (226, 232, 240), 1)
+    return canvas, scale, ox, oy
+
+
 def _render_dashboard_panel_rgb(
     m01: M01Output,
     m02: M02Output,
@@ -283,81 +548,113 @@ def _render_dashboard_panel_rgb(
     hours_series: list[float],
     engine_label: str,
     green_ratio: float,
-    panel_hw: tuple[int, int] = (240, 340),
+    panel_hw: tuple[int, int] = (236, 360),
     green_contours: list[np.ndarray] | None = None,
     phi_stress_series: list[float] | None = None,
     gap_flags: list[bool] | None = None,
     alarm_threshold: float = 1.65,
     profile_label: str = "",
+    raw_img_t: np.ndarray | None = None,
 ) -> np.ndarray:
-    """Tek bir zaman adımı için giydirilmiş 2x2 etkileşimli PC GUI gösterge ekranı (RGB uint8) üretir."""
+    """Tek bir zaman adımı için gerçek yaprak fotoğraflı minimalist 2x2 gösterge tuvali (RGB uint8) üretir."""
     ph, pw = panel_hw
-    raw_u8 = np.clip(m01.norm_img_t * 255.0, 0, 255).astype(np.uint8)
-    if raw_u8.ndim == 2:
-        raw_rgb = cv2.cvtColor(raw_u8, cv2.COLOR_GRAY2RGB)
+    if raw_img_t is not None and raw_img_t.size > 0:
+        src_u8 = np.clip(raw_img_t, 0, 255).astype(np.uint8)
     else:
-        raw_rgb = raw_u8.copy()
+        src_u8 = np.clip(m01.norm_img_t * 255.0, 0, 255).astype(np.uint8)
+    real_rgb = cv2.cvtColor(src_u8, cv2.COLOR_GRAY2RGB) if src_u8.ndim == 2 else src_u8.copy()
 
-    # Panel 1 (Sol Üst): Normalize Kare + M01 ROI (yeşil) + ADR-04 B-Spline Green Konturu (camgöbeği)
     h0, w0 = m01.mask_t.shape[:2]
-    p1 = raw_rgb.copy()
-    cnts, _ = cv2.findContours((m01.mask_t > 0).astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-    cv2.drawContours(p1, cnts, -1, (40, 235, 90), 2)
-    p1 = cv2.resize(p1, (pw, ph), interpolation=cv2.INTER_AREA)
-    if green_contours:
-        sx, sy = pw / float(max(w0, 1)), ph / float(max(h0, 1))
-        for poly in green_contours:
-            pts = np.column_stack([poly[:, 0] * sx, poly[:, 1] * sy]).astype(np.int32)
-            cv2.polylines(p1, [pts.reshape(-1, 1, 2)], True, (0, 225, 255), 1, cv2.LINE_AA)
-    if profile_label:
-        cv2.rectangle(p1, (6, ph - 24), (min(pw - 6, 12 + len(profile_label) * 7), ph - 4), (24, 34, 48), -1)
-        cv2.putText(p1, profile_label, (10, ph - 9), cv2.FONT_HERSHEY_SIMPLEX, 0.36, (235, 245, 255), 1, cv2.LINE_AA)
+    if real_rgb.shape[:2] != (h0, w0):
+        real_rgb = cv2.resize(real_rgb, (w0, h0), interpolation=cv2.INTER_AREA)
 
-    # Panel 2 (Sağ Üst): Optik Akış Okları + B3 Güvenilirlik Katmanı + WARN_LOW_CONFIDENCE Rozeti
-    p2 = raw_rgb.copy()
-    low_conf = (m01.mask_t > 0) & (m02.confidence_map < 0.5)
-    p2[low_conf] = (0.45 * p2[low_conf] + 0.55 * np.array([235, 65, 65])).astype(np.uint8)
-    stride = max(12, min(h0, w0) // 14)
+    leaf_mask = m01.mask_t > 0
+    soft_bg = np.array([241, 245, 249], dtype=np.float32)
+
+    # Panel 1 (Sol Üst): %100 doğal, boyasız gerçek kamera fotoğrafı (gerçek en-boy oranıyla)
+    p1, _, _, _ = _letterbox_rgb(real_rgb, pw, ph)
+    p1_texts: list[tuple[int, int, str, int, bool, tuple[int, int, int], str]] = []
+
+    # Panel 2 (Sağ Üst): Gerçek fotoğraf üzerinde ince ROI/Green sınırı ve temiz hareket okları
+    muted_real = np.where(
+        leaf_mask[..., None],
+        real_rgb,
+        (0.75 * real_rgb.astype(np.float32) + 0.25 * soft_bg).astype(np.uint8),
+    )
+    p2, sc2, ox2, oy2 = _letterbox_rgb(muted_real, pw, ph)
+    cnts, _ = cv2.findContours(leaf_mask.astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    for c in cnts:
+        pts_c = c.reshape(-1, 2).astype(np.float64)
+        pts_d = np.column_stack([ox2 + pts_c[:, 0] * sc2, oy2 + pts_c[:, 1] * sc2]).astype(np.int32)
+        if len(pts_d) >= 3:
+            cv2.polylines(p2, [pts_d.reshape(-1, 1, 2)], True, (22, 163, 74), 1, cv2.LINE_AA)
+    if green_contours:
+        for poly in green_contours:
+            pts_g = np.column_stack([ox2 + poly[:, 0] * sc2, oy2 + poly[:, 1] * sc2]).astype(np.int32)
+            if len(pts_g) >= 3:
+                cv2.polylines(p2, [pts_g.reshape(-1, 1, 2)], True, (14, 165, 233), 1, cv2.LINE_AA)
+
+    stride = max(10, min(h0, w0) // 13)
     flow = m02.displacement_px
     for yy in range(stride // 2, h0, stride):
         for xx in range(stride // 2, w0, stride):
-            if m01.mask_t[yy, xx] == 0:
+            if not leaf_mask[yy, xx]:
                 continue
             dx, dy = float(flow[yy, xx, 0]), float(flow[yy, xx, 1])
-            end_pt = (int(round(xx + 4.5 * dx)), int(round(yy + 4.5 * dy)))
-            cv2.arrowedLine(p2, (xx, yy), end_pt, (255, 225, 45), 1, tipLength=0.32)
-    p2 = cv2.resize(p2, (pw, ph), interpolation=cv2.INTER_AREA)
-    if m03.reliable_pixel_ratio < 0.50:
-        cv2.rectangle(p2, (6, ph - 26), (176, ph - 4), (195, 35, 35), -1)
-        cv2.putText(p2, "WARN_LOW_CONFIDENCE", (12, ph - 10), cv2.FONT_HERSHEY_SIMPLEX, 0.38, (255, 255, 255), 1, cv2.LINE_AA)
+            mag = float(np.hypot(dx, dy))
+            if mag < 1e-3:
+                continue
+            x0_d = int(round(ox2 + xx * sc2))
+            y0_d = int(round(oy2 + yy * sc2))
+            gain = min(5.5, max(2.2, 7.0 / max(mag, 0.4)))
+            x1_d = int(round(x0_d + dx * sc2 * gain))
+            y1_d = int(round(y0_d + dy * sc2 * gain))
+            cv2.arrowedLine(p2, (x0_d, y0_d), (x1_d, y1_d), (15, 23, 42), 2, cv2.LINE_AA, tipLength=0.35)
+            cv2.arrowedLine(p2, (x0_d, y0_d), (x1_d, y1_d), (250, 204, 21), 1, cv2.LINE_AA, tipLength=0.35)
 
-    # Panel 3 (Sol Alt): 4B Diverjans Isı Haritası + Sağ Kenarda Sayısal Colorbar
-    div_vals = m03.divergence_true[m01.mask_t > 0]
+    p2_texts: list[tuple[int, int, str, int, bool, tuple[int, int, int], str]] = []
+    if m03.reliable_pixel_ratio < 0.50:
+        cv2.rectangle(p2, (pw - 102, ph - 24), (pw - 8, ph - 6), (254, 226, 226), -1)
+        cv2.rectangle(p2, (pw - 102, ph - 24), (pw - 8, ph - 6), (220, 38, 38), 1)
+        p2_texts.append((pw - 55, ph - 15, "Düşük Güven", 10, True, (185, 28, 28), "mm"))
+    if p2_texts:
+        p2 = _draw_clean_text_rgb(p2, p2_texts)
+
+    # Panel 3 (Sol Alt): Gerçek yaprak dokusuyla harmanlanmış 4B Diverjans Isı Haritası + Sade Colorbar
+    div_vals = m03.divergence_true[leaf_mask]
     vmax = float(max(np.percentile(np.abs(div_vals), 95), 0.02)) if div_vals.size else 0.05
     norm_d = np.clip((m03.divergence_true + vmax) / (2.0 * vmax) * 255.0, 0, 255).astype(np.uint8)
-    heat_bgr = cv2.applyColorMap(norm_d, cv2.COLORMAP_TURBO)
-    heat_rgb = cv2.cvtColor(heat_bgr, cv2.COLOR_BGR2RGB)
-    p3_img = np.where((m01.mask_t > 0)[..., None], heat_rgb, (raw_rgb * 0.35).astype(np.uint8))
-    cb_w = 52
-    p3_main = cv2.resize(p3_img, (pw - cb_w, ph), interpolation=cv2.INTER_AREA)
-    cb_panel = np.full((ph, cb_w, 3), 24, dtype=np.uint8)
-    bar_top, bar_bot = 16, ph - 16
+    heat_rgb = cv2.cvtColor(cv2.applyColorMap(norm_d, cv2.COLORMAP_TURBO), cv2.COLOR_BGR2RGB)
+    blended_leaf = (0.68 * heat_rgb.astype(np.float32) + 0.32 * real_rgb.astype(np.float32)).astype(np.uint8)
+    dim_bg = (0.42 * real_rgb.astype(np.float32) + 0.58 * soft_bg).astype(np.uint8)
+    p3_src = np.where(leaf_mask[..., None], blended_leaf, dim_bg)
+    cb_w = 50
+    p3_main, _, _, _ = _letterbox_rgb(p3_src, pw - cb_w, ph)
+    cb_panel = np.full((ph, cb_w, 3), 248, dtype=np.uint8)
+    cv2.line(cb_panel, (0, 0), (0, ph - 1), (226, 232, 240), 1)
+    bar_top, bar_bot = 18, ph - 18
     bar_h = max(16, bar_bot - bar_top)
     grad_u8 = np.linspace(255, 0, bar_h).astype(np.uint8)[:, None]
     grad_rgb = cv2.cvtColor(cv2.applyColorMap(grad_u8, cv2.COLORMAP_TURBO), cv2.COLOR_BGR2RGB)
-    cb_panel[bar_top:bar_bot, 6:18] = grad_rgb
-    cv2.rectangle(cb_panel, (6, bar_top), (18, bar_bot), (180, 180, 180), 1)
-    cv2.putText(cb_panel, f"+{vmax:.2f}", (20, bar_top + 8), cv2.FONT_HERSHEY_SIMPLEX, 0.31, (235, 235, 235), 1, cv2.LINE_AA)
-    cv2.putText(cb_panel, "0.00", (20, (bar_top + bar_bot) // 2 + 3), cv2.FONT_HERSHEY_SIMPLEX, 0.31, (205, 205, 205), 1, cv2.LINE_AA)
-    cv2.putText(cb_panel, f"-{vmax:.2f}", (20, bar_bot), cv2.FONT_HERSHEY_SIMPLEX, 0.31, (235, 235, 235), 1, cv2.LINE_AA)
+    cb_panel[bar_top:bar_bot, 7:16] = grad_rgb
+    cv2.rectangle(cb_panel, (7, bar_top), (16, bar_bot), (148, 163, 184), 1)
+    cb_panel = _draw_clean_text_rgb(
+        cb_panel,
+        [
+            (20, bar_top + 2, f"+{vmax:.2f}", 9, False, (51, 65, 85), "lm"),
+            (20, (bar_top + bar_bot) // 2, "0.00", 9, False, (100, 116, 139), "lm"),
+            (20, bar_bot - 2, f"-{vmax:.2f}", 9, False, (51, 65, 85), "lm"),
+        ],
+    )
     p3 = np.hstack([p3_main, cb_panel])
 
-    # Panel 4 (Sağ Alt): Çift-Eksenli Büyüme & Sirkadiyen/4B Stres Grafiği (Gece Boşluğu Kesikli Çizgi + Alarm Eşiği)
-    p4 = np.full((ph, pw, 3), 248, dtype=np.uint8)
-    x_l, x_r, y_t, y_b = 38, pw - 36, 28, ph - 30
-    cv2.rectangle(p4, (x_l, y_t), (x_r, y_b), (150, 150, 150), 1)
+    # Panel 4 (Sağ Alt): Minimalist Beyaz Büyüme & Stres Zaman Serisi Grafiği
+    p4 = np.full((ph, pw, 3), 255, dtype=np.uint8)
+    x_l, x_r, y_t, y_b = 42, pw - 36, 16, ph - 34
+    cv2.rectangle(p4, (x_l, y_t), (x_r, y_b), (226, 232, 240), 1)
     has_phi = bool(phi_stress_series) and len(phi_stress_series) == len(div_series)
     cur_phi = float(phi_stress_series[min(step_idx, len(phi_stress_series) - 1)]) if has_phi and phi_stress_series else 0.0
+    p4_texts: list[tuple[int, int, str, int, bool, tuple[int, int, int], str]] = []
 
     if div_series:
         vmin_s = min(min(div_series), -0.005)
@@ -370,28 +667,26 @@ def _render_dashboard_panel_rgb(
             py = (y_b - 6) - int(round((val - vmin_s) / span_y * max(y_b - y_t - 12, 1)))
             return px, int(np.clip(py, y_t + 2, y_b - 2))
 
-        # Gece / veri boşluğu şeritleri (Bölüm 4.1 M03)
         if gap_flags:
             for idx_g, is_gap in enumerate(gap_flags):
                 if is_gap and idx_g > 0:
                     xa, _ = _pt_div(idx_g - 1, 0.0)
                     xb, _ = _pt_div(idx_g, 0.0)
-                    cv2.rectangle(p4, (min(xa, xb), y_t + 1), (max(xa, xb), y_b - 1), (228, 232, 238), -1)
+                    cv2.rectangle(p4, (min(xa, xb), y_t + 1), (max(xa, xb), y_b - 1), (241, 245, 249), -1)
 
         _, y0_line = _pt_div(0, 0.0)
-        cv2.line(p4, (x_l + 1, y0_line), (x_r - 1, y0_line), (205, 205, 205), 1)
+        cv2.line(p4, (x_l + 1, y0_line), (x_r - 1, y0_line), (226, 232, 240), 1)
 
         pts_xy = [_pt_div(i, v) for i, v in enumerate(div_series)]
         for i in range(1, len(pts_xy)):
             is_gap = bool(gap_flags and i < len(gap_flags) and gap_flags[i])
             if is_gap:
-                _draw_dashed_segment_rgb(p4, pts_xy[i - 1], pts_xy[i], (120, 130, 145), thickness=2, dash_px=5)
+                _draw_dashed_segment_rgb(p4, pts_xy[i - 1], pts_xy[i], (148, 163, 184), thickness=2, dash_px=5)
             else:
-                cv2.line(p4, pts_xy[i - 1], pts_xy[i], (35, 110, 185), 2, cv2.LINE_AA)
+                cv2.line(p4, pts_xy[i - 1], pts_xy[i], (37, 99, 235), 2, cv2.LINE_AA)
 
-        # Sağ eksen: Phi_stres(t) turuncu eğrisi + kırmızı kesikli alarm eşiği (1.65)
         if has_phi and phi_stress_series:
-            phi_min = min(min(phi_stress_series), -1.0)
+            phi_min = min(min(phi_stress_series), -0.5)
             phi_max = max(max(phi_stress_series), alarm_threshold + 0.8)
             phi_span = max(phi_max - phi_min, 1e-4)
 
@@ -401,38 +696,62 @@ def _render_dashboard_panel_rgb(
                 return px, int(np.clip(py, y_t + 2, y_b - 2))
 
             _, y_al = _pt_phi(0, alarm_threshold)
-            _draw_dashed_segment_rgb(p4, (x_l + 1, y_al), (x_r - 1, y_al), (210, 40, 40), thickness=1, dash_px=4)
-            cv2.putText(p4, f"{alarm_threshold:.2f}", (x_r + 2, y_al + 3), cv2.FONT_HERSHEY_SIMPLEX, 0.30, (200, 35, 35), 1, cv2.LINE_AA)
+            _draw_dashed_segment_rgb(p4, (x_l + 1, y_al), (x_r - 1, y_al), (220, 38, 38), thickness=1, dash_px=4)
+            p4_texts.append((x_r + 4, y_al, f"{alarm_threshold:.2f}", 9, True, (220, 38, 38), "lm"))
             phi_pts = [_pt_phi(i, v) for i, v in enumerate(phi_stress_series)]
             for a, b in zip(phi_pts, phi_pts[1:]):
-                cv2.line(p4, a, b, (230, 118, 28), 2, cv2.LINE_AA)
+                cv2.line(p4, a, b, (234, 88, 12), 2, cv2.LINE_AA)
             cur_phi_pt = phi_pts[min(step_idx, len(phi_pts) - 1)]
-            cv2.circle(p4, cur_phi_pt, 4, (230, 118, 28), -1, cv2.LINE_AA)
+            cv2.circle(p4, cur_phi_pt, 4, (234, 88, 12), -1, cv2.LINE_AA)
 
         cur_pt = pts_xy[min(step_idx, len(pts_xy) - 1)]
-        cv2.line(p4, (cur_pt[0], y_t + 1), (cur_pt[0], y_b - 1), (220, 45, 45), 1, cv2.LINE_AA)
-        cv2.circle(p4, cur_pt, 5, (35, 110, 185), -1, cv2.LINE_AA)
+        cv2.line(p4, (cur_pt[0], y_t + 1), (cur_pt[0], y_b - 1), (203, 213, 225), 1, cv2.LINE_AA)
+        cv2.circle(p4, cur_pt, 4, (37, 99, 235), -1, cv2.LINE_AA)
 
-        cv2.putText(p4, f"{vmax_s:+.2f}", (2, y_t + 9), cv2.FONT_HERSHEY_SIMPLEX, 0.30, (35, 110, 185), 1, cv2.LINE_AA)
-        cv2.putText(p4, f"{vmin_s:+.2f}", (2, y_b), cv2.FONT_HERSHEY_SIMPLEX, 0.30, (35, 110, 185), 1, cv2.LINE_AA)
+        p4_texts.append((x_l - 4, y_t + 5, f"{vmax_s:+.2f}", 9, False, (37, 99, 235), "rm"))
+        p4_texts.append((x_l - 4, y_b - 4, f"{vmin_s:+.2f}", 9, False, (37, 99, 235), "rm"))
 
-    cv2.putText(p4, "Blue: Growth (/h) | Orange: Phi_stress | Red Dash: Alarm", (8, 17), cv2.FONT_HERSHEY_SIMPLEX, 0.32, (55, 55, 55), 1, cv2.LINE_AA)
-    cv2.putText(p4, "Time Progression (Dashed = Night/Data Gap)", (x_l + 18, ph - 10), cv2.FONT_HERSHEY_SIMPLEX, 0.32, (70, 70, 70), 1, cv2.LINE_AA)
+    p4_texts.append((pw // 2, ph - 16, "Mavi: Büyüme (/sa)  ·  Turuncu: Stres (Φ)  ·  Kesikli: Eşik", 10, False, (100, 116, 139), "mm"))
+    p4 = _draw_clean_text_rgb(p4, p4_texts)
 
-    def _hdr(img: np.ndarray, text: str) -> np.ndarray:
-        bar = np.full((24, img.shape[1], 3), 30, dtype=np.uint8)
-        cv2.putText(bar, text, (8, 16), cv2.FONT_HERSHEY_SIMPLEX, 0.40, (245, 245, 245), 1, cv2.LINE_AA)
-        return np.vstack([bar, img])
+    def _card(img: np.ndarray, left_title: str, right_tag: str, right_col: tuple[int, int, int] = (100, 116, 139)) -> np.ndarray:
+        hdr_h = 28
+        hdr = np.full((hdr_h, img.shape[1], 3), 255, dtype=np.uint8)
+        cv2.line(hdr, (0, hdr_h - 1), (img.shape[1] - 1, hdr_h - 1), (226, 232, 240), 1)
+        hdr = _draw_clean_text_rgb(
+            hdr,
+            [
+                (10, hdr_h // 2, left_title, 11, True, (15, 23, 42), "lm"),
+                (img.shape[1] - 10, hdr_h // 2, right_tag, 10, False, right_col, "rm"),
+            ],
+        )
+        card = np.vstack([hdr, img])
+        cv2.rectangle(card, (0, 0), (card.shape[1] - 1, card.shape[0] - 1), (226, 232, 240), 1)
+        return card
 
+    eng_nice = {"tvl1": "TV-L1", "r03_dis": "R03 DIS", "farneback": "Farnebäck"}.get(engine_label, engine_label)
     cur_h = hours_series[min(step_idx, len(hours_series) - 1)] if hours_series else 0.0
-    tl = _hdr(p1, f"1. M01 ROI & Green | Step {step_idx + 1}/{total_steps} (t={cur_h:.1f}h)")
-    tr = _hdr(p2, f"2. M02 Flow ({engine_label}) | Rel={m03.reliable_pixel_ratio * 100:.1f}%")
-    bl = _hdr(p3, f"3. M03 4D Divergence | Green={green_ratio * 100:.1f}%")
-    br = _hdr(p4, f"4. Growth & Stress | div={m03.mean_growth_rate:+.4f}/h | Phi={cur_phi:+.2f}")
+    is_alarm_now = bool(has_phi and cur_phi >= alarm_threshold)
+    stress_tag = f"STRES ALARMI · Φ {cur_phi:.2f}" if is_alarm_now else f"Φ = {cur_phi:.2f}"
+    stress_col = (220, 38, 38) if is_alarm_now else (22, 163, 74)
 
-    top_row = np.hstack([tl, tr])
-    bot_row = np.hstack([bl, br])
-    return np.vstack([top_row, bot_row])
+    if p1_texts:
+        p1 = _draw_clean_text_rgb(p1, p1_texts)
+    tl = _card(p1, "1. Gerçek Görüntü", f"Adım {step_idx + 1}/{total_steps} · {cur_h:.1f} sa")
+    tr = _card(p2, "2. Yaprak Sınırı ve Hareket", f"{eng_nice} · Güven %{m03.reliable_pixel_ratio * 100:.0f}")
+    bl = _card(p3, "3. Büyüme Haritası", f"Green %{green_ratio * 100:.1f}")
+    br = _card(p4, "4. Büyüme ve Stres Eğrisi", stress_tag, right_col=stress_col)
+
+    gap = 8
+    ch, cw = tl.shape[:2]
+    out_h = 2 * ch + 3 * gap
+    out_w = 2 * cw + 3 * gap
+    canvas = np.full((out_h, out_w, 3), 248, dtype=np.uint8)
+    canvas[gap : gap + ch, gap : gap + cw] = tl
+    canvas[gap : gap + ch, 2 * gap + cw : 2 * gap + 2 * cw] = tr
+    canvas[2 * gap + ch : 2 * gap + 2 * ch, gap : gap + cw] = bl
+    canvas[2 * gap + ch : 2 * gap + 2 * ch, 2 * gap + cw : 2 * gap + 2 * cw] = br
+    return canvas
 
 
 class DesktopAnalysisSession(ExperimentReporterBase):
@@ -534,6 +853,16 @@ class DesktopAnalysisSession(ExperimentReporterBase):
                 )
 
             self.stress_summary = compute_dual_mode_stress_series(mvp_rep, control_report=ctrl_rep)
+            # NGB yan-görünüm mısır: optik akış güveni fiziksel olarak düşük olduğundan (ince yaprak, Δt=24 sa)
+            # erken stres, kontrole göre günlük piksel alan büyümesiyle de ölçülür (m03.stres kuralı).
+            if "NGB" in profile_label and ctrl_rep is not None and control_plant_dir is not None:
+                side = compute_ngb_sideview_growth_stress(
+                    pdir,
+                    Path(control_plant_dir),
+                    mvp_rep.steps,
+                    alarm_threshold=float(self.stress_summary.get("alarm_threshold", 1.65)),
+                )
+                self.stress_summary = _merge_sideview_stress(self.stress_summary, side, mvp_rep.steps)
             self.skipped_steps_summary = [
                 {
                     "frame_id_t": sk.frame_id_t,
@@ -602,6 +931,7 @@ class DesktopAnalysisSession(ExperimentReporterBase):
                         phi_stress_series=phi_slice if len(phi_slice) == total else None,
                         gap_flags=gap_slice if len(gap_slice) == total else None,
                         profile_label=profile_label,
+                        raw_img_t=pair.img_t,
                     )
                     self.cached_frames_rgb.append(dash_rgb)
                     self.step_metrics_list.append(
