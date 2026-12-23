@@ -18,6 +18,7 @@
 Geliştirme/
 ├── pyproject.toml                  # Paket tanımı ve pytest ayarları
 ├── requirements.txt                # Sabitlenmiş sanal ortam bağımlılıkları
+├── Birlestirilmis_Final_Teknik_Raporu.pdf  # 10. Hafta Birleştirilmiş Final Teknik Raporu (12–18 sf)
 ├── src/
 │   ├── common/                     # M01–M04 resmi veri sözleşmeleri ve hata kodları (ERR_INVALID_FRAME vb.)
 │   │   ├── contracts.py
@@ -42,7 +43,8 @@ Geliştirme/
 │       ├── week7_r06_and_maize_validation.py
 │       ├── week8_ablation_and_error_analysis.py
 │       ├── week8_pc_gui_session.py
-│       └── week9_pc_gui_and_acceptance.py
+│       ├── week9_pc_gui_and_acceptance.py
+│       └── external_validation.py
 ├── scripts/
 │   ├── prepare_datasets.py         # 4 benchmark grubu + Zenodo 10991581 mısır indirme, şema dönüştürme ve doğrulama
 │   ├── generate_synthetic_benchmark.py      # T-VER-01 sentetik test çifti üreteci (--real-dir ve 500 çift destekli)
@@ -56,22 +58,33 @@ Geliştirme/
 │   ├── evaluate_week8_ablation_and_errors.py  # Hafta 8: Tablo 6.2 EXP-0/ABL-1..4, 4-grup çapraz genelleme ve Tip-1..4 hata analizi
 │   ├── launch_week8_pc_gui.py                 # Hafta 8: F05 etkileşimli Tkinter Masaüstü PC GUI & --headless-smoke testi
 │   ├── evaluate_week9_acceptance_and_stress.py # Hafta 9: Eşzamanlı F01–F05 / Q01–Q02 kabul kapısı, 8-senaryolu stres bataryası ve Tk render ölçümü
-│   └── launch_week9_pc_gui.py                 # Hafta 9: Giydirilmiş PC GUI v2 (4-grup/6 hazır seri, 3-motor sekmesi, çift-eksenli stres)
+│   ├── launch_week9_pc_gui.py                 # Hafta 9: Giydirilmiş PC GUI v2 (4-grup/6 hazır seri, 3-motor sekmesi, çift-eksenli stres)
+│   ├── import_external_plant_data.py          # Harici açık erişimli kuraklık verisi (Wageningen NPEC Kinoa) & özel fotoğraf/video içe aktarıcı
+│   └── build_final_report_pdf.py              # Hafta 10: Birleştirilmiş Final Teknik Raporu (MD -> A4 PDF) derleyicisi
 ├── tests/
 │   ├── test_m01_pipeline.py        # M01 birim, şema dönüştürücü, ADR-01/02/03 ve Q02 dayanıklılık testleri
+│   ├── test_m01_capraz_sinan.py    # [Sinan Kabak] M01 çapraz karanlık/bozuk/eşik sınır dayanıklılık testleri (12 test)
 │   ├── test_m02_flow.py            # [Ahmet Eren Aktaş] M02 akış ve güven haritası testleri
 │   ├── test_m02_synth.py           # [Ahmet Eren Aktaş] M02 sentetik büyüme üreteci testleri
 │   ├── test_m02_week3.py           # [Ahmet Eren Aktaş] M02 Hafta 3 zor senaryo ve ekip arayüzü testleri
 │   ├── test_m02_week5.py           # [Ahmet Eren Aktaş] M02 Hafta 5 arayüz ve kare aralığı testleri
 │   ├── test_m02_week6.py           # [Ahmet Eren Aktaş] M02 Hafta 6 güven haritası ve adil karşılaştırma testleri
-│   ├── test_m03_kinematics.py      # [Sinan Kabak] M03 diverjans ve curl operatör testleri
-│   ├── test_m03_stres.py           # [Sinan Kabak] M03 Hafta 6 kuraklık stres alarmı testleri
+│   ├── test_m02_week7.py           # [Ahmet Eren Aktaş] M02 Hafta 7 toprak takası (bg_swap) testleri
+│   ├── test_m02_week8.py           # [Ahmet Eren Aktaş] M02 Hafta 8 bileşen deneyi testleri
+│   ├── test_m02_week9.py           # [Ahmet Eren Aktaş] M02 Hafta 9 KOMATSUNA gerçek veri testleri
+│   ├── test_m02_week10.py          # [Ahmet Eren Aktaş] M02 Hafta 10 beklenmedik girdi (Q02) testleri
+│   ├── test_m03_accuracy.py        # [Ahmet Eren Aktaş] M03 doğruluk çapraz testleri (18 test)
+│   ├── test_m03_analyzer.py        # [Sinan Kabak] M03 KinematicAnalyzer sözleşme testleri
+│   ├── test_m03_green.py           # [Sinan Kabak] M03 Green teoremi sınır akısı testleri
+│   ├── test_m03_kinematics.py      # [Sinan Kabak] M03 diverjans, curl ve maskeli yumuşatma testleri
+│   ├── test_m03_stres.py           # [Sinan Kabak] M03 kuraklık stres alarmı ve F1 testleri
 │   ├── test_t_ver_01_simulator.py  # T-VER-01 2B/4B matematiksel diverjans, R01 ve M02 sözleşme testleri
 │   ├── test_week5_mvp_pipeline.py  # Hafta 5: Uçtan uca MVP, Poligonal Green (>= %95) ve F05 determinizm testleri
 │   ├── test_week6_r03_and_drought.py # Hafta 6: OPPD 1:1 tuval, R03 DIS/B3 örtüşme ve F04 (>=24sa) kuraklık testleri
 │   ├── test_week7_r06_and_maize.py # Hafta 7: NGB mısır, R05 üst-raf hizalama, R06 örtüşme ve m03.stres çapraz testleri
 │   ├── test_week8_ablation_and_gui.py # Hafta 8: Tablo 6.2 ablasyon, ChronoRoot NIR, Tip-1..4 ve F05 PC GUI testleri
-│   └── test_week9_gui_and_acceptance.py # Hafta 9: PC GUI v2, uçtan uca Tk çizim, 8-senaryolu stres, M01 yalıtım & F01–Q02 kabul
+│   ├── test_week9_gui_and_acceptance.py # Hafta 9: PC GUI v2, uçtan uca Tk çizim, 8-senaryolu stres, M01 yalıtım & F01–Q02 kabul
+│   └── test_external_validation.py    # Harici fotoğraf/video içe aktarma, otomatik Δt, günlük kuraklık & arka plan Tk işçi testleri
 ├── data/
 │   └── splits/                     # Benchmark grupları için sızıntısız Plant-ID manifestoları (JSON)
 └── docs/
@@ -80,17 +93,17 @@ Geliştirme/
     ├── Hafta5_Uctan_Uca_MVP_ve_Ara_Savunma_Raporu.md
     ├── Hafta6_Alternatif_Akis_R03_ve_Kuraklik_Stres_Hatti.md
     ├── Hafta7_R06_Kanopi_Doygunlugu_ve_Gercek_Misir_Dogrulamasi.md
+    ├── Hafta7_8_Bireysel_Ilerleme_Raporu_AhmedTahaOzpinar.md
     ├── Hafta8_Ablasyon_Hata_Analizi_ve_Masaustu_Arayuz_Raporu.md
     ├── Hafta9_Etkilesimli_GUI_Kabul_ve_Stres_Testi_Raporu.md
-    ├── Trello_Hafta1_Kartlari_AhmedTahaOzpinar.md
-    ├── Trello_Hafta2_Kartlari_AhmedTahaOzpinar.md
-    ├── Trello_Hafta3_Kartlari_AhmedTahaOzpinar.md
-    ├── Trello_Hafta4_Kartlari_AhmedTahaOzpinar.md
-    ├── Trello_Hafta5_Kartlari_AhmedTahaOzpinar.md
-    ├── Trello_Hafta6_Kartlari_AhmedTahaOzpinar.md
-    ├── Trello_Hafta7_Kartlari_AhmedTahaOzpinar.md
-    ├── Trello_Hafta8_Kartlari_AhmedTahaOzpinar.md
-    └── Trello_Hafta9_Kartlari_AhmedTahaOzpinar.md
+    ├── Final_Rapor_M01_Dogrulama_ve_GUI_AhmedTahaOzpinar.md
+    ├── Hafta10_M01_ve_Sistem_Final_Savunma_Notlari_AhmedTahaOzpinar.md
+    ├── Final_Rapor_M02_ve_Deneyler_AhmetEren.md
+    ├── Hafta10_M02_Final_Savunma_Notlari_AhmetEren.md
+    ├── Hafta2-8_M03_Kinematik_ve_Stres_Alarmi_SinanKabak.md
+    ├── Birlestirilmis_Final_Teknik_Raporu.md
+    ├── gorseller_final/
+    └── gorseller_sinan/
 ```
 
 ---
@@ -207,9 +220,28 @@ python -m venv .venv
 # 8-senaryolu beklenmedik girdi stres bataryası ve Ekip M01–M04 sözleşme duman testi:
 .\.venv\Scripts\python.exe scripts/evaluate_week9_acceptance_and_stress.py
 
-# Giydirilmiş PC GUI v2 uygulamasını başlatma (4 benchmark grubu / 6 hazır seri, 3-motor sekmesi, çift-eksenli Φ_stres grafiği):
+# Giydirilmiş minimalist PC GUI v2 uygulamasını başlatma (4 benchmark grubu + 2-fazlı NPEC Kinoa + Sağlıklı Kontrol + Fittonia canlanma hazır serileri):
 .\.venv\Scripts\python.exe scripts/launch_week9_pc_gui.py
 .\.venv\Scripts\python.exe scripts/launch_week9_pc_gui.py --headless-smoke
+```
+
+### 13. Harici (Dışarıdan) Gerçek Kuraklık & Canlanma Verileri (2-Fazlı Wageningen NPEC Kinoa + Wikimedia *Fittonia*) ve Özel Fotoğraf/Video Testi
+```powershell
+# 1) Projedeki 4 benchmark grubundan bağımsız 24 günlük 2-fazlı Wageningen NPEC Kinoa (23 Ara – 15 Oca: Faz 1 sağlıklı büyüme → Faz 2 kuruma + hiç kurumayan kontrol)
+#    ve Wikimedia Commons Fittonia albivenis (3.5 sa sulama sonrası canlanma) serilerini indirip doğrulama ve görsel kanıt üretme:
+.\.venv\Scripts\python.exe scripts/import_external_plant_data.py --fetch-npec-quinoa
+
+# 2) İndirilen 2-fazlı kuraklık, hiç kurumayan kontrol ve sulama canlanma serilerini PC GUI v2'de inceleme:
+.\.venv\Scripts\python.exe scripts/launch_week9_pc_gui.py
+
+# 3) Kendi çektiğiniz ham .jpg/.png klasörünü veya .mp4/.webm/.ogv/.avi time-lapse videosunu standart M01 şemasına aktarma:
+.\.venv\Scripts\python.exe scripts/import_external_plant_data.py --input C:\Yol\bitki_fotolari --out-dir data/processed/external_custom/bitki_01 --dt-hours 2.0 --run-check
+```
+
+### 14. Hafta 10: Birleştirilmiş Final Teknik Raporu PDF Derleme (`12–18` Sayfa)
+```powershell
+# docs/Birlestirilmis_Final_Teknik_Raporu.md + görsellerden Birlestirilmis_Final_Teknik_Raporu.pdf üretme:
+.\.venv\Scripts\python.exe scripts/build_final_report_pdf.py
 ```
 
 ---
