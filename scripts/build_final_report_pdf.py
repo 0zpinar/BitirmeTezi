@@ -34,7 +34,7 @@ EDGE_CANDIDATES = [
 
 
 def prepare_final_figures(force: bool = False) -> list[Path]:
-    """outputs/ içindeki 6 temel kanıt görselini hafifletilmiş biçimde docs/gorseller_final/ altına kopyalar."""
+    """outputs/ içindeki 8 temel kanıt görselini hafifletilmiş biçimde docs/gorseller_final/ altına kopyalar."""
     FINAL_FIG_DIR.mkdir(parents=True, exist_ok=True)
     specs: list[tuple[Path, Path, int | None, bool]] = [
         (
@@ -72,6 +72,18 @@ def prepare_final_figures(force: bool = False) -> list[Path]:
             FINAL_FIG_DIR / "6_harici_npec_kinoa_kanit.jpg",
             1400,
             True,
+        ),
+        (
+            PROJECT_ROOT / "outputs/external_validation/external_fittonia_recovery_proof.png",
+            FINAL_FIG_DIR / "7_harici_fittonia_canlanma_kanit.png",
+            None,
+            False,
+        ),
+        (
+            PROJECT_ROOT / "outputs/week6_r03_drought/week6_drought_leadtime_and_sideview.png",
+            FINAL_FIG_DIR / "8_komatsuna_f04_erken_tespit.png",
+            None,
+            False,
         ),
     ]
 
@@ -185,6 +197,45 @@ def markdown_to_html_body(md_text: str, base_dir: Path) -> tuple[str, str, str]:
             i += 1
             continue
 
+        # Yan yana ikili şekil satırı (<!-- fig-row-2 -->)
+        if stripped == "<!-- fig-row-2 -->":
+            j = i + 1
+            pair_figs: list[tuple[str, str]] = []
+            while j < n and len(pair_figs) < 2:
+                s_j = lines[j].strip()
+                if not s_j:
+                    j += 1
+                    continue
+                m_p = re.match(r"^!\[([^\]]*)\]\(([^)]+)\)$", s_j)
+                if not m_p:
+                    break
+                pair_figs.append((m_p.group(1).strip(), m_p.group(2).strip()))
+                j += 1
+            if len(pair_figs) == 2:
+                fig_html_parts: list[str] = ['<div class="fig-row-2">']
+                for alt_text, rel_path in pair_figs:
+                    img_path = (base_dir / rel_path).resolve()
+                    if not img_path.exists():
+                        raise FileNotFoundError(f"Markdown görseli bulunamadı: {img_path}")
+                    data_uri = _encode_image_data_uri(img_path)
+                    fig_html_parts.append(
+                        f'<figure class="figure-pair">'
+                        f'<img src="{data_uri}" alt="{html.escape(alt_text)}"/>'
+                        f"<figcaption>{_render_inline(alt_text)}</figcaption>"
+                        f"</figure>"
+                    )
+                fig_html_parts.append("</div>")
+                out.append("".join(fig_html_parts))
+                i = j
+                continue
+            i += 1
+            continue
+
+        # Diğer tek satırlık HTML yorumlarını atla
+        if re.match(r"^<!--.*-->$", stripped):
+            i += 1
+            continue
+
         # Görsel satırı ![alt](path)
         m_img = re.match(r"^!\[([^\]]*)\]\(([^)]+)\)$", stripped)
         if m_img:
@@ -246,18 +297,34 @@ def markdown_to_html_body(md_text: str, base_dir: Path) -> tuple[str, str, str]:
             out.append("".join(parts))
             continue
 
-        # Sırasız liste (- ...)
+        # Sırasız liste (- ...), 2+ boşluk girintili alt listeleri destekler
         if re.match(r"^[-*]\s+", stripped):
-            items: list[str] = []
+            base_indent = len(lines[i]) - len(lines[i].lstrip(" "))
+            items_html: list[str] = []
             while i < n and re.match(r"^\s*[-*]\s+", lines[i]):
+                indent = len(lines[i]) - len(lines[i].lstrip(" "))
                 item_txt = re.sub(r"^\s*[-*]\s+", "", lines[i]).strip()
-                items.append(f"<li>{_render_inline(item_txt)}</li>")
+                if indent >= base_indent + 2 and items_html:
+                    sub_items: list[str] = []
+                    while (
+                        i < n
+                        and re.match(r"^\s*[-*]\s+", lines[i])
+                        and (len(lines[i]) - len(lines[i].lstrip(" "))) >= base_indent + 2
+                    ):
+                        sub_txt = re.sub(r"^\s*[-*]\s+", "", lines[i]).strip()
+                        sub_items.append(f"<li>{_render_inline(sub_txt)}</li>")
+                        i += 1
+                    items_html[-1] = items_html[-1][:-5] + "<ul>" + "".join(sub_items) + "</ul></li>"
+                    continue
+                items_html.append(f"<li>{_render_inline(item_txt)}</li>")
                 i += 1
-            out.append("<ul>" + "".join(items) + "</ul>")
+            out.append("<ul>" + "".join(items_html) + "</ul>")
             continue
 
         # Sıralı liste (1. ...) — girintili devam satırlarını aynı madde içinde tutar
-        if re.match(r"^\d+\.\s+", stripped):
+        m_ol_start = re.match(r"^(\d+)\.\s+", stripped)
+        if m_ol_start:
+            start_num = int(m_ol_start.group(1))
             items = []
             while i < n and re.match(r"^\s*\d+\.\s+", lines[i]):
                 item_lines = [re.sub(r"^\s*\d+\.\s+", "", lines[i]).strip()]
@@ -268,7 +335,8 @@ def markdown_to_html_body(md_text: str, base_dir: Path) -> tuple[str, str, str]:
                     item_lines.append(lines[i].strip())
                     i += 1
                 items.append("<li>" + "<br/>".join(_render_inline(x) for x in item_lines) + "</li>")
-            out.append("<ol>" + "".join(items) + "</ol>")
+            ol_tag = f'<ol start="{start_num}">' if start_num > 1 else "<ol>"
+            out.append(ol_tag + "".join(items) + "</ol>")
             continue
 
         # Paragraf
@@ -284,6 +352,7 @@ def markdown_to_html_body(md_text: str, base_dir: Path) -> tuple[str, str, str]:
                 or nxt.startswith(">")
                 or nxt.startswith("```")
                 or nxt.startswith("![")
+                or nxt.startswith("<!--")
                 or re.match(r"^[-*]\s+", nxt)
                 or re.match(r"^\d+\.\s+", nxt)
             ):
@@ -304,23 +373,23 @@ def build_full_html(title: str, subtitle: str, body_html: str) -> str:
 <style>
 @page {{
   size: A4 portrait;
-  margin: 14mm 13mm 15mm 13mm;
+  margin: 12.5mm 12mm 14mm 12mm;
   @top-left {{
     content: "Bilgisayar Mühendisliği Bitirme Projesi — Birleştirilmiş Final Teknik Raporu";
     font-family: "Segoe UI", Arial, sans-serif;
-    font-size: 7.5pt;
+    font-size: 7.4pt;
     color: #5b6b7c;
   }}
   @bottom-left {{
     content: "Ahmed Taha Özpınar · Ahmet Eren Aktaş · Sinan Kabak";
     font-family: "Segoe UI", Arial, sans-serif;
-    font-size: 7.5pt;
+    font-size: 7.4pt;
     color: #5b6b7c;
   }}
   @bottom-right {{
     content: "Sayfa " counter(page) " / " counter(pages);
     font-family: "Segoe UI", Arial, sans-serif;
-    font-size: 7.5pt;
+    font-size: 7.4pt;
     color: #5b6b7c;
   }}
 }}
@@ -330,85 +399,89 @@ def build_full_html(title: str, subtitle: str, body_html: str) -> str:
 * {{ box-sizing: border-box; }}
 body {{
   font-family: "Segoe UI", "Calibri", Arial, sans-serif;
-  font-size: 9.6pt;
-  line-height: 1.46;
+  font-size: 9.05pt;
+  line-height: 1.41;
   color: #1c242b;
   margin: 0;
   padding: 0;
 }}
 .cover-header {{
   border-bottom: 2.5px solid #1b6b4a;
-  padding-bottom: 10px;
-  margin-bottom: 12px;
+  padding-bottom: 8px;
+  margin-bottom: 10px;
 }}
 .cover-kicker {{
-  font-size: 8.5pt;
+  font-size: 8.2pt;
   font-weight: 700;
   letter-spacing: 0.9px;
   text-transform: uppercase;
   color: #1b6b4a;
-  margin-bottom: 4px;
+  margin-bottom: 3px;
 }}
 .cover-title {{
-  font-size: 17.5pt;
+  font-size: 16.5pt;
   font-weight: 800;
-  line-height: 1.2;
+  line-height: 1.18;
   color: #122033;
-  margin: 0 0 6px 0;
+  margin: 0 0 5px 0;
 }}
 .cover-sub {{
-  font-size: 9.8pt;
+  font-size: 9.3pt;
   color: #4a5968;
   font-weight: 600;
 }}
 h2 {{
-  font-size: 12.6pt;
+  font-size: 11.8pt;
   font-weight: 700;
   color: #122033;
   border-bottom: 1.5px solid #1b6b4a;
-  padding-bottom: 3px;
-  margin: 16px 0 8px 0;
+  padding-bottom: 2.5px;
+  margin: 13px 0 6px 0;
   break-after: avoid;
   page-break-after: avoid;
 }}
 h3 {{
-  font-size: 10.6pt;
+  font-size: 10.1pt;
   font-weight: 700;
   color: #1b6b4a;
-  margin: 12px 0 5px 0;
-  break-after: avoid;
-  page-break-after: avoid;
-}}
-h4 {{
-  font-size: 9.6pt;
-  font-weight: 700;
-  color: #263849;
   margin: 9px 0 4px 0;
   break-after: avoid;
   page-break-after: avoid;
 }}
+h4 {{
+  font-size: 9.2pt;
+  font-weight: 700;
+  color: #263849;
+  margin: 7px 0 3px 0;
+  break-after: avoid;
+  page-break-after: avoid;
+}}
 p {{
-  margin: 0 0 7px 0;
+  margin: 0 0 5.5px 0;
   text-align: justify;
 }}
 ul, ol {{
-  margin: 4px 0 8px 0;
-  padding-left: 19px;
+  margin: 3px 0 6.5px 0;
+  padding-left: 18px;
+}}
+ul ul {{
+  margin: 2px 0 3px 0;
+  padding-left: 16px;
 }}
 li {{
-  margin-bottom: 3.5px;
+  margin-bottom: 2.6px;
 }}
 hr {{
   border: none;
   border-top: 1px solid #d5dee5;
-  margin: 11px 0;
+  margin: 9px 0;
 }}
 code {{
   font-family: "Consolas", "Cascadia Mono", monospace;
-  font-size: 8.4pt;
+  font-size: 8.0pt;
   background: #eff4f7;
   color: #122033;
-  padding: 1px 3.5px;
+  padding: 0.8px 3px;
   border-radius: 3px;
 }}
 pre {{
@@ -416,8 +489,8 @@ pre {{
   border: 1px solid #d4dfe8;
   border-left: 3.5px solid #122033;
   border-radius: 4px;
-  padding: 8px 10px;
-  margin: 8px 0 10px 0;
+  padding: 6.5px 9px;
+  margin: 6px 0 8px 0;
   overflow-x: hidden;
   white-space: pre-wrap;
   break-inside: avoid;
@@ -425,38 +498,38 @@ pre {{
 pre code {{
   background: transparent;
   padding: 0;
-  font-size: 8.0pt;
-  line-height: 1.38;
+  font-size: 7.7pt;
+  line-height: 1.34;
 }}
 .callout {{
   background: #f1f8f4;
   border: 1px solid #c4e1d2;
   border-left: 4px solid #1b6b4a;
   border-radius: 4px;
-  padding: 8px 11px;
-  margin: 9px 0 10px 0;
-  font-size: 9.1pt;
+  padding: 6.5px 10px;
+  margin: 7px 0 8px 0;
+  font-size: 8.75pt;
   break-inside: avoid;
 }}
 table {{
   width: 100%;
   border-collapse: collapse;
-  margin: 7px 0 11px 0;
-  font-size: 8.3pt;
-  line-height: 1.34;
+  margin: 5px 0 9px 0;
+  font-size: 8.0pt;
+  line-height: 1.30;
 }}
 table.tbl-meta {{
-  font-size: 8.7pt;
+  font-size: 8.3pt;
   margin-top: 2px;
-  margin-bottom: 11px;
+  margin-bottom: 9px;
 }}
 table.tbl-wide {{
-  font-size: 7.5pt;
-  line-height: 1.28;
+  font-size: 7.3pt;
+  line-height: 1.25;
 }}
 table.tbl-ultra-wide {{
-  font-size: 6.5pt;
-  line-height: 1.24;
+  font-size: 6.45pt;
+  line-height: 1.22;
   table-layout: auto;
 }}
 thead {{
@@ -471,7 +544,7 @@ th {{
   color: #ffffff;
   font-weight: 600;
   text-align: left;
-  padding: 5px 6px;
+  padding: 4px 5px;
   border: 1px solid #122033;
 }}
 th code {{
@@ -479,15 +552,15 @@ th code {{
   color: #ffffff;
 }}
 td {{
-  padding: 4.5px 6px;
+  padding: 3.8px 5px;
   border: 1px solid #d5dfe6;
   vertical-align: top;
 }}
 table.tbl-ultra-wide th, table.tbl-ultra-wide td {{
-  padding: 3.5px 3px;
+  padding: 3px 2.8px;
 }}
 table.tbl-ultra-wide td code {{
-  font-size: 6.4pt;
+  font-size: 6.2pt;
   padding: 0.5px 2px;
   white-space: nowrap;
 }}
@@ -495,8 +568,8 @@ tbody tr:nth-child(even) td {{
   background: #f7fafb;
 }}
 figure {{
-  margin: 9px 0 12px 0;
-  padding: 6px;
+  margin: 7px 0 9px 0;
+  padding: 5px;
   border: 1px solid #d9e3ea;
   border-radius: 4px;
   background: #ffffff;
@@ -506,7 +579,7 @@ figure {{
 }}
 figure.figure-std img {{
   max-width: 100%;
-  max-height: 92mm;
+  max-height: 80mm;
   width: auto;
   height: auto;
   display: block;
@@ -514,15 +587,35 @@ figure.figure-std img {{
 }}
 figure.figure-tall img {{
   max-width: 100%;
-  max-height: 136mm;
+  max-height: 118mm;
+  width: auto;
+  height: auto;
+  display: block;
+  margin: 0 auto;
+}}
+.fig-row-2 {{
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin: 7px 0 10px 0;
+  break-inside: avoid;
+  page-break-inside: avoid;
+}}
+.fig-row-2 figure {{
+  margin: 0;
+  padding: 5px;
+}}
+.fig-row-2 img {{
+  max-width: 100%;
+  max-height: 64mm;
   width: auto;
   height: auto;
   display: block;
   margin: 0 auto;
 }}
 figcaption {{
-  margin-top: 5px;
-  font-size: 8.2pt;
+  margin-top: 4px;
+  font-size: 7.9pt;
   color: #465564;
   font-style: italic;
 }}
